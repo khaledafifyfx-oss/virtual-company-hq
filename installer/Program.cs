@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace NexusSetup;
@@ -12,6 +13,7 @@ namespace NexusSetup;
 /// </summary>
 public static class Program
 {
+    public const string SetupVersion = "3.0.1";
     public static string InstallDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nexus");
     public static string AppExe => Path.Combine(InstallDir, "VirtualCompanyHQ.exe");
@@ -29,8 +31,14 @@ public static class Program
         Application.Run(new SetupForm());
     }
 
-    public static void Install(bool desktopShortcut, bool startMenuShortcut, bool autostart)
+    /// <summary>
+    /// Installs the app and returns Arabic warnings for non-fatal problems
+    /// (e.g. a shortcut that could not be saved). Shortcut/autostart
+    /// failures never fail the installation itself.
+    /// </summary>
+    public static List<string> Install(bool desktopShortcut, bool startMenuShortcut, bool autostart)
     {
+        var warnings = new List<string>();
         Directory.CreateDirectory(InstallDir);
         // extract the embedded app payload
         var asm = Assembly.GetExecutingAssembly();
@@ -44,48 +52,113 @@ public static class Program
         if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(SetupExe), StringComparison.OrdinalIgnoreCase))
             File.Copy(self, SetupExe, overwrite: true);
 
-        if (desktopShortcut)
-            CreateShortcut(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Nexus.lnk"));
-        if (startMenuShortcut)
+        // Register uninstall + autostart BEFORE shortcuts, so a shortcut
+        // problem can never leave a half-registered install behind.
+        try
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Nexus");
-            Directory.CreateDirectory(dir);
-            CreateShortcut(Path.Combine(dir, "Nexus.lnk"));
-            CreateShortcut(Path.Combine(dir, "إلغاء تثبيت Nexus.lnk"), SetupExe, "--uninstall");
+            using var un = Registry.CurrentUser.CreateSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nexus");
+            un.SetValue("DisplayName", "Nexus — نيكسس");
+            un.SetValue("DisplayVersion", SetupVersion);
+            un.SetValue("Publisher", "Khaled Afify");
+            un.SetValue("InstallLocation", InstallDir);
+            un.SetValue("DisplayIcon", AppExe);
+            un.SetValue("UninstallString", $"\"{SetupExe}\" --uninstall");
+            un.SetValue("NoModify", 1);
+            un.SetValue("NoRepair", 1);
+        }
+        catch
+        {
+            warnings.Add("اتثبّت البرنامج، بس تسجيل إلغاء التثبيت في الويندوز ما تمّش. تقدر تلغي التثبيت بتشغيل NexusSetup.exe --uninstall من مجلد التثبيت.");
         }
 
-        using (var run = Registry.CurrentUser.CreateSubKey(
-                   @"Software\Microsoft\Windows\CurrentVersion\Run"))
+        try
         {
+            using var run = Registry.CurrentUser.CreateSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run");
             if (autostart) run.SetValue("Nexus", $"\"{AppExe}\"");
             else run.DeleteValue("Nexus", throwOnMissingValue: false);
         }
+        catch
+        {
+            if (autostart)
+                warnings.Add("اتثبّت البرنامج، بس خيار التشغيل مع الويندوز ما اتفعّلش.");
+        }
 
-        using var un = Registry.CurrentUser.CreateSubKey(
-            @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nexus");
-        un.SetValue("DisplayName", "Nexus — نيكسس");
-        un.SetValue("DisplayVersion", "3.0.0");
-        un.SetValue("Publisher", "Khaled Afify");
-        un.SetValue("InstallLocation", InstallDir);
-        un.SetValue("DisplayIcon", AppExe);
-        un.SetValue("UninstallString", $"\"{SetupExe}\" --uninstall");
-        un.SetValue("NoModify", 1);
-        un.SetValue("NoRepair", 1);
+        if (desktopShortcut)
+        {
+            string? desktop = FolderOrFallback(
+                Environment.SpecialFolder.Desktop,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Desktop"));
+            if (desktop == null)
+                warnings.Add("اتثبّت البرنامج، بس ما لقيناش مجلد سطح المكتب عشان نعمل الاختصار. شغّل Nexus من مجلد التثبيت:\n" + InstallDir);
+            else
+                TryCreateShortcut("اختصار سطح المكتب", Path.Combine(desktop, "Nexus.lnk"), warnings: warnings);
+        }
+        if (startMenuShortcut)
+        {
+            string? programs = FolderOrFallback(
+                Environment.SpecialFolder.Programs,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Microsoft", "Windows", "Start Menu", "Programs"));
+            if (programs == null)
+                warnings.Add("اتثبّت البرنامج، بس ما لقيناش مجلد قائمة ابدأ عشان نعمل الاختصارات.");
+            else
+            {
+                string dir = Path.Combine(programs, "Nexus");
+                TryCreateShortcut("اختصار قائمة ابدأ", Path.Combine(dir, "Nexus.lnk"), warnings: warnings);
+                TryCreateShortcut("اختصار إلغاء التثبيت", Path.Combine(dir, "إلغاء تثبيت Nexus.lnk"),
+                    SetupExe, "--uninstall", warnings);
+            }
+        }
+        return warnings;
+    }
+
+    static string? FolderOrFallback(Environment.SpecialFolder folder, string fallback)
+    {
+        string path = Environment.GetFolderPath(folder);
+        if (!string.IsNullOrWhiteSpace(path)) return path;
+        return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+    }
+
+    static void TryCreateShortcut(string label, string lnkPath, string? target = null,
+        string arguments = "", List<string>? warnings = null)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(lnkPath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            CreateShortcut(lnkPath, target, arguments);
+            if (!File.Exists(lnkPath)) throw new IOException("shortcut file was not created");
+        }
+        catch
+        {
+            // Non-fatal: the app is installed; only this shortcut is missing.
+            warnings?.Add($"اتثبّت البرنامج بنجاح، بس {label} ما اتعملش (ممكن سطح المكتب على OneDrive أو محمي). شغّل Nexus من:\n{AppExe}");
+        }
     }
 
     static void CreateShortcut(string lnkPath, string? target = null, string arguments = "")
     {
-        var shellType = Type.GetTypeFromProgID("WScript.Shell");
-        if (shellType == null) return;
-        dynamic shell = Activator.CreateInstance(shellType)!;
-        dynamic shortcut = shell.CreateShortcut(lnkPath);
-        shortcut.TargetPath = target ?? AppExe;
-        shortcut.Arguments = arguments;
-        shortcut.WorkingDirectory = InstallDir;
-        shortcut.Description = "Nexus — نيكسس، مقر الشركة الافتراضية";
-        shortcut.Save();
+        var shellType = Type.GetTypeFromProgID("WScript.Shell")
+            ?? throw new InvalidOperationException("WScript.Shell unavailable");
+        dynamic? shell = null;
+        dynamic? shortcut = null;
+        try
+        {
+            shell = Activator.CreateInstance(shellType)!;
+            shortcut = shell.CreateShortcut(lnkPath);
+            shortcut.TargetPath = target ?? AppExe;
+            shortcut.Arguments = arguments;
+            shortcut.WorkingDirectory = InstallDir;
+            shortcut.Description = "Nexus — نيكسس، مقر الشركة الافتراضية";
+            shortcut.Save();
+        }
+        finally
+        {
+            if (shortcut != null) Marshal.FinalReleaseComObject(shortcut);
+            if (shell != null) Marshal.FinalReleaseComObject(shell);
+        }
     }
 
     static void Uninstall()
@@ -97,7 +170,7 @@ public static class Program
         try
         {
             string desktop = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Nexus.lnk");
+                Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "Nexus.lnk");
             if (File.Exists(desktop)) File.Delete(desktop);
             string menuDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Nexus");
@@ -171,7 +244,7 @@ public class SetupForm : Form
         var autostart = Opt("تشغيل مع الويندوز", false, 266);
         var launch = Opt("شغّل Nexus بعد التثبيت", true, 304);
 
-        var status = Lbl("", 11, true, Amber); status.SetBounds(20, 356, 500, 34);
+        var status = Lbl("", 11, true, Amber); status.SetBounds(20, 348, 500, 56);
         var install = new Button
         {
             Text = "تثبيت", Width = 190, Height = 46, FlatStyle = FlatStyle.Flat,
@@ -186,15 +259,18 @@ public class SetupForm : Form
             status.Text = "بيتثبّت...";
             try
             {
-                Program.Install(desktop.Checked, menu.Checked, autostart.Checked);
+                var warnings = Program.Install(desktop.Checked, menu.Checked, autostart.Checked);
                 status.Text = "✔ اتثبّت Nexus بنجاح";
+                if (warnings.Count > 0)
+                    MessageBox.Show(string.Join("\n\n", warnings), "Nexus — تنبيه",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 if (launch.Checked)
                     Process.Start(new ProcessStartInfo(Program.AppExe) { UseShellExecute = true });
                 Close();
             }
             catch (Exception ex)
             {
-                status.Text = "التثبيت فشل: " + ex.Message;
+                status.Text = "التثبيت ما كمّلش. جرّب تاني، ولو المشكلة فضلت ابعت لنا نص الخطأ ده:\n" + ex.Message;
                 install.Enabled = true;
             }
         };

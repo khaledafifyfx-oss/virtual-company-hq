@@ -88,7 +88,7 @@ public static class Program
 
 public partial class MainForm : Form
 {
-    public const string AppVersion = "3.0.0";
+    public const string AppVersion = "3.0.1";
     const string GitHubRepo = "khaledafifyfx-oss/virtual-company-hq";
     // Nexus design system: charcoal frame, warm amber accent, bone text.
     static readonly Color Navy = Color.FromArgb(23, 26, 33);
