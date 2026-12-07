@@ -18,6 +18,9 @@ public class Department
     public string Kpi { get; set; } = "";
     public string Instructions { get; set; } = "";
     public string SystemUrl { get; set; } = "";
+    public string ColorHex { get; set; } = "#1F7A5C";
+    public List<string> Memory { get; set; } = new();
+    public int Credits { get; set; } = 0;
 }
 
 public class WorkTask
@@ -25,8 +28,11 @@ public class WorkTask
     public string Title { get; set; } = "";
     public string Department { get; set; } = "";
     public string Priority { get; set; } = "متوسطة";
-    public string Status { get; set; } = "مفتوحة";
+    public string Status { get; set; } = "جاي";
     public string Created { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Result { get; set; } = "";
+    public string Log { get; set; } = "";
 }
 
 public class Approval
@@ -36,6 +42,9 @@ public class Approval
     public string Details { get; set; } = "";
     public string Status { get; set; } = "منتظرة موافقة";
     public string Created { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+    public string ActionType { get; set; } = "";   // run_command | write_file | ""
+    public string ActionPayload { get; set; } = "";
+    public string TaskId { get; set; } = "";
 }
 
 public class AppData
@@ -51,6 +60,14 @@ public class AppData
     public string AiKeyProtected { get; set; } = "";
     public List<McpServerConfig> McpServers { get; set; } = new();
     public bool McpToolsEnabled { get; set; } = false;
+    public Dictionary<string, string> ProviderKeysProtected { get; set; } = new();
+    public List<ActivityEntry> ActivityLog { get; set; } = new();
+    public List<Routine> Routines { get; set; } = new();
+    public bool CompanyRunning { get; set; } = true;
+    public bool NightMode { get; set; } = false;
+    public int DailySpendLimit { get; set; } = 200;
+    public string MorningReportTime { get; set; } = "09:00";
+    public string MorningReportLastRun { get; set; } = "";
 }
 
 public static class Program
@@ -68,9 +85,9 @@ public static class Program
     }
 }
 
-public class MainForm : Form
+public partial class MainForm : Form
 {
-    public const string AppVersion = "1.2.0";
+    public const string AppVersion = "2.0.0";
     const string GitHubRepo = "khaledafifyfx-oss/virtual-company-hq";
     static readonly Color Navy = Color.FromArgb(22, 35, 58);
     static readonly Color Navy2 = Color.FromArgb(31, 48, 77);
@@ -82,6 +99,9 @@ public class MainForm : Form
     string DataFile => Path.Combine(dataDir, "data.json");
     AppData data = new();
     Panel content = new();
+    Panel sidebarPanel = new();
+    readonly List<Button> navButtons = new();
+    bool sidebarCollapsed;
     Label titleLabel = new();
     McpClient? mcpTestClient;
     List<McpToolInfo> mcpTestTools = new();
@@ -97,7 +117,8 @@ public class MainForm : Form
         LoadData();
         FormClosing += (_, _) => mcpTestClient?.Dispose();
         BuildShell();
-        ShowOffice();
+        ShowOfficeV2();
+        StartRoutineTimer();
         _ = CheckForUpdatesAsync(manual: false);
     }
 
@@ -110,20 +131,21 @@ public class MainForm : Form
             catch { data = Seed(); }
         }
         else { data = Seed(); SaveData(); }
+        NormalizeData();
     }
 
     public static AppData Seed() => new()
     {
         Departments = new()
         {
-            new(){ Name="الإدارة العامة", Agent="المدير العام", Role="توزيع المهام والتقارير اليومية ورفع القرارات", Kpi="تقرير صباحي ومسائي", Instructions="أنت المدير العام للشركة الافتراضية. استقبل الهدف من صاحب الشركة، وزّعه على الإدارات، تابع التنفيذ، واجمع تقريرًا صباحيًا ومسائيًا مختصرًا بالأرقام والقرارات المطلوبة. لا تنفّذ صرفًا أو إرسالًا لعميل أو نشرًا بدون موافقة بشرية." },
-            new(){ Name="التسويق والإعلانات", Agent="وكيل التسويق", Role="مراقبة حملات Meta وجودة الليدز عبر Alradar", Kpi="CPL وتكلفة الليد المؤهل", SystemUrl="https://alradar.duckdns.org", Instructions="راقب حملات Meta الإعلانية: الصرف، الليدز، CPL، وجودة الليد. اقترح إيقاف أو زيادة ميزانية بالأرقام، والتنفيذ بعد موافقة صاحب الشركة فقط." },
-            new(){ Name="المبيعات ومتابعة الليدز", Agent="وكيل المبيعات", Role="ليدز جديدة وغير متابَعَة ومتأخرة ورسائل متابعة", Kpi="زمن أول متابعة ونسبة التحويل", Instructions="تابع الليدز الجديدة وغير المتابَعَة والمتأخرة. جهّز مسودة رسالة متابعة لكل ليد، ولا ترسل أي رسالة لعميل قبل الموافقة. سجّل نتيجة كل متابعة." },
-            new(){ Name="المحتوى وSEO", Agent="وكيل المحتوى", Role="مقالات المدونة وسكربتات الريلز وصفحات المشاريع", Kpi="مقال أسبوعيًا وترتيب البحث", SystemUrl="https://royalhills-egy.com/blog/", Instructions="اكتب مقالات وسكربتات مبنية على أرقام موثقة من كتالوج المشاريع فقط. لا تخترع أسعارًا. النشر بعد مراجعة وموافقة صاحب الشركة." },
-            new(){ Name="العمليات والموارد البشرية", Agent="وكيل العمليات", Role="الحضور والغياب والإجازات والمهام عبر Dawam", Kpi="غياب وتأخير ومهام متأخرة", SystemUrl="https://dawam.duckdns.org", Instructions="راجع بيانات الحضور والانصراف والإجازات والمهام المتأخرة يوميًا، ونبّه صاحب الشركة بالغياب والتأخير بالأسماء." },
-            new(){ Name="المالية والتقارير", Agent="وكيل المالية", Role="صرف الإعلانات والعقود والعمولات — تقارير فقط", Kpi="صرف شهري وتكلفة ليد", Instructions="اجمع أرقام الصرف والعقود والعمولات من المصادر المتصلة وقدم تقارير دقيقة. قراءة وتقارير فقط، بدون أي حركة مالية." },
-            new(){ Name="خدمة العملاء", Agent="وكيل خدمة العملاء", Role="تصنيف الاستفسارات ومسودات ردود واتساب", Kpi="زمن الرد ورضا العملاء", Instructions="صنّف استفسارات العملاء وجهّز مسودات ردود دقيقة من بيانات المشاريع. صعّد الشكاوى وأسئلة الأسعار النهائية لصاحب الشركة." },
-            new(){ Name="البحث والمنافسين", Agent="وكيل البحث", Role="أسعار المنافسين وأخبار السوق بمصادر", Kpi="تقرير منافسين أسبوعي", Instructions="تابع أسعار ومشاريع المنافسين وأخبار السوق من مصادر موثقة، وافصل الرقم المؤكد عن المتضارب، مع رابط المصدر." },
+            new(){ Name="الإدارة العامة", Agent="المدير العام", Role="توزيع المهام والتقارير اليومية ورفع القرارات", Kpi="تقرير صباحي ومسائي", ColorHex="#1F7A5C", Instructions="أنت المدير العام للشركة الافتراضية. استقبل الهدف من صاحب الشركة، وزّعه على الإدارات، تابع التنفيذ، واجمع تقريرًا صباحيًا ومسائيًا مختصرًا بالأرقام والقرارات المطلوبة. لا تنفّذ صرفًا أو إرسالًا لعميل أو نشرًا بدون موافقة بشرية." },
+            new(){ Name="التسويق والإعلانات", Agent="وكيل التسويق", Role="مراقبة حملات Meta وجودة الليدز عبر Alradar", Kpi="CPL وتكلفة الليد المؤهل", ColorHex="#E8A33D", SystemUrl="https://alradar.duckdns.org", Instructions="راقب حملات Meta الإعلانية: الصرف، الليدز، CPL، وجودة الليد. اقترح إيقاف أو زيادة ميزانية بالأرقام، والتنفيذ بعد موافقة صاحب الشركة فقط." },
+            new(){ Name="المبيعات ومتابعة الليدز", Agent="وكيل المبيعات", Role="ليدز جديدة وغير متابَعَة ومتأخرة ورسائل متابعة", Kpi="زمن أول متابعة ونسبة التحويل", ColorHex="#3B82C4", Instructions="تابع الليدز الجديدة وغير المتابَعَة والمتأخرة. جهّز مسودة رسالة متابعة لكل ليد، ولا ترسل أي رسالة لعميل قبل الموافقة. سجّل نتيجة كل متابعة." },
+            new(){ Name="المحتوى وSEO", Agent="وكيل المحتوى", Role="مقالات المدونة وسكربتات الريلز وصفحات المشاريع", Kpi="مقال أسبوعيًا وترتيب البحث", ColorHex="#8B5CF6", SystemUrl="https://royalhills-egy.com/blog/", Instructions="اكتب مقالات وسكربتات مبنية على أرقام موثقة من كتالوج المشاريع فقط. لا تخترع أسعارًا. النشر بعد مراجعة وموافقة صاحب الشركة." },
+            new(){ Name="العمليات والموارد البشرية", Agent="وكيل العمليات", Role="الحضور والغياب والإجازات والمهام عبر Dawam", Kpi="غياب وتأخير ومهام متأخرة", ColorHex="#E5638C", SystemUrl="https://dawam.duckdns.org", Instructions="راجع بيانات الحضور والانصراف والإجازات والمهام المتأخرة يوميًا، ونبّه صاحب الشركة بالغياب والتأخير بالأسماء." },
+            new(){ Name="المالية والتقارير", Agent="وكيل المالية", Role="صرف الإعلانات والعقود والعمولات — تقارير فقط", Kpi="صرف شهري وتكلفة ليد", ColorHex="#C9A227", Instructions="اجمع أرقام الصرف والعقود والعمولات من المصادر المتصلة وقدم تقارير دقيقة. قراءة وتقارير فقط، بدون أي حركة مالية." },
+            new(){ Name="خدمة العملاء", Agent="وكيل خدمة العملاء", Role="تصنيف الاستفسارات ومسودات ردود واتساب", Kpi="زمن الرد ورضا العملاء", ColorHex="#2AA198", Instructions="صنّف استفسارات العملاء وجهّز مسودات ردود دقيقة من بيانات المشاريع. صعّد الشكاوى وأسئلة الأسعار النهائية لصاحب الشركة." },
+            new(){ Name="البحث والمنافسين", Agent="وكيل البحث", Role="أسعار المنافسين وأخبار السوق بمصادر", Kpi="تقرير منافسين أسبوعي", ColorHex="#7A8B99", Instructions="تابع أسعار ومشاريع المنافسين وأخبار السوق من مصادر موثقة، وافصل الرقم المؤكد عن المتضارب، مع رابط المصدر." },
         },
         Tasks = new()
         {
@@ -153,13 +175,15 @@ public class MainForm : Form
             Font = new Font("Segoe UI", 11, FontStyle.Bold), Cursor = Cursors.Hand
         };
         b.FlatAppearance.BorderSize = 0;
+        b.Tag = text;
+        navButtons.Add(b);
         b.Click += (_, _) => onClick();
         return b;
     }
 
     void BuildShell()
     {
-        var sidebar = new Panel { Dock = DockStyle.Right, Width = 240, BackColor = Navy };
+        var sidebar = sidebarPanel = new Panel { Dock = DockStyle.Right, Width = 240, BackColor = Navy };
         var logo = new Label
         {
             Text = "الشركة الافتراضية\nVirtual Company HQ", Dock = DockStyle.Top, Height = 92,
@@ -172,8 +196,8 @@ public class MainForm : Form
         sidebar.Controls.Add(NavButton("الوكلاء وتعليماتهم", ShowAgents));
         sidebar.Controls.Add(NavButton("التقرير الصباحي", ShowReport));
         sidebar.Controls.Add(NavButton("الموافقات", ShowApprovals));
-        sidebar.Controls.Add(NavButton("المهام", ShowTasks));
-        sidebar.Controls.Add(NavButton("المكتب الافتراضي", ShowOffice));
+        sidebar.Controls.Add(NavButton("المهام والروتينات", ShowTasksV2));
+        sidebar.Controls.Add(NavButton("المبنى — الشركة", ShowOfficeV2));
         sidebar.Controls.Add(logo);
 
         var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Color.White };
@@ -222,7 +246,7 @@ public class MainForm : Form
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, RightToLeft = RightToLeft.Yes };
         foreach (var d in data.Departments)
         {
-            int open = data.Tasks.Count(t => t.Department == d.Name && t.Status == "مفتوحة");
+            int open = data.Tasks.Count(t => t.Department == d.Name && (t.Status == "جاي" || t.Status == "شغال" || t.Status == "مستني موافقتك"));
             int waiting = data.Approvals.Count(a => a.Department == d.Name && a.Status == "منتظرة موافقة");
             var card = new Panel { Width = 330, Height = 196, BackColor = Color.White, Margin = new Padding(10), BorderStyle = BorderStyle.FixedSingle };
             var head = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Navy };
@@ -309,11 +333,20 @@ public class MainForm : Form
         content.Controls.Add(bar);
     }
 
-    void Decide(DataGridView grid, string status)
+    async void Decide(DataGridView grid, string status)
     {
         if (grid.CurrentRow == null) return;
         int i = grid.CurrentRow.Index;
-        if (i >= 0 && i < data.Approvals.Count) { data.Approvals[i].Status = status; SaveData(); ShowApprovals(); }
+        if (i < 0 || i >= data.Approvals.Count) return;
+        var a = data.Approvals[i];
+        a.Status = status; SaveData();
+        if (status == "تمت الموافقة" && !string.IsNullOrWhiteSpace(a.ActionType))
+        {
+            try { await ExecuteApprovedActionAsync(a); MessageBox.Show("اتنفذ الفعل المعتمد واتسجل في آخر حركة."); }
+            catch (Exception ex) { MessageBox.Show("الموافقة اتسجلت بس التنفيذ فشل: " + ex.Message); }
+        }
+        else LogActivity(a.Department, $"قرار موافقة: {a.Title} ← {status}");
+        ShowApprovals();
     }
 
     string BuildReport() => BuildReportText(data);
@@ -325,13 +358,13 @@ public class MainForm : Form
         sb.AppendLine(new string('=', 48));
         foreach (var d in data.Departments)
         {
-            int open = data.Tasks.Count(t => t.Department == d.Name && t.Status == "مفتوحة");
+            int open = data.Tasks.Count(t => t.Department == d.Name && (t.Status == "جاي" || t.Status == "شغال" || t.Status == "مستني موافقتك"));
             int waiting = data.Approvals.Count(a => a.Department == d.Name && a.Status == "منتظرة موافقة");
             sb.AppendLine($"• {d.Name} ({d.Agent}): الحالة {d.Status}، مهام مفتوحة {open}، موافقات منتظرة {waiting}. المؤشر: {d.Kpi}");
         }
         sb.AppendLine();
         sb.AppendLine("أهم المهام المفتوحة:");
-        foreach (var t in data.Tasks.Where(t => t.Status == "مفتوحة").Take(10))
+        foreach (var t in data.Tasks.Where(t => (t.Status == "جاي" || t.Status == "شغال" || t.Status == "مستني موافقتك")).Take(10))
             sb.AppendLine($"- [{t.Priority}] {t.Title} — {t.Department}");
         sb.AppendLine();
         sb.AppendLine("قرارات منتظرة موافقتك:");
@@ -417,6 +450,9 @@ public class MainForm : Form
     {
         "Gemini" => "gemini-2.5-flash",
         "OpenAI" => "gpt-4o-mini",
+        "Claude API" => "claude-sonnet-4-5",
+        "Codex CLI" => "افتراضي الحساب",
+        "Claude Code CLI" => "افتراضي الحساب",
         _ => "openai/gpt-oss-120b",
     };
 
@@ -455,7 +491,7 @@ public class MainForm : Form
         var provLbl = Lbl("المزوّد", 11, true); provLbl.SetBounds(280, 8, 120, 30);
         var provider = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
         provider.SetBounds(150, 8, 120, 34);
-        provider.Items.AddRange(new object[] { "Groq", "Gemini", "OpenAI" });
+        provider.Items.AddRange(new object[] { "Groq", "Gemini", "OpenAI", "Claude API", "Codex CLI", "Claude Code CLI" });
         provider.SelectedItem = provider.Items.Contains(data.AiProvider) ? data.AiProvider : "Groq";
 
         var modelLbl = Lbl("الموديل (قابل للتعديل)", 11, true); modelLbl.SetBounds(700, 56, 240, 30);
@@ -465,13 +501,22 @@ public class MainForm : Form
         var keyLbl = Lbl("مفتاح API (يتحفظ مشفّر على جهازك)", 11, true); keyLbl.SetBounds(150, 56, 260, 30);
         var key = new TextBox { Font = new Font("Segoe UI", 11), UseSystemPasswordChar = true };
         key.SetBounds(20, 88, 390, 34);
-        string savedKey = LoadApiKey();
+        string savedKey = LoadProviderKey(provider.Text);
         if (!string.IsNullOrEmpty(savedKey)) key.Text = savedKey;
 
         provider.SelectedIndexChanged += (_, _) =>
         {
+            key.Text = LoadProviderKey(provider.Text);
+            key.Enabled = !provider.Text.EndsWith("CLI");
+            if (provider.Text.EndsWith("CLI"))
+            {
+                string cli = provider.Text.StartsWith("Codex") ? "codex" : "claude";
+                keyLbl.Text = FindInPath(cli) != null
+                    ? $"✔ {provider.Text} موجود — بيشتغل بحسابك المحلي"
+                    : $"✖ {provider.Text} مش في PATH — ثبّته وسجّل دخول";
+            }
             // Only swap the model if it is still a known default, never overwrite a custom one.
-            string[] defaults = { "openai/gpt-oss-120b", "gemini-2.5-flash", "gpt-4o-mini" };
+            string[] defaults = { "openai/gpt-oss-120b", "gemini-2.5-flash", "gpt-4o-mini", "claude-sonnet-4-5", "افتراضي الحساب", "" };
             if (defaults.Contains(model.Text.Trim()))
                 model.Text = ProviderDefaultModel(provider.Text);
         };
@@ -511,7 +556,8 @@ public class MainForm : Form
         send.Click += async (_, _) =>
         {
             if (dept.SelectedIndex < 0) return;
-            if (string.IsNullOrWhiteSpace(key.Text))
+            bool isCli = provider.Text.EndsWith("CLI");
+            if (!isCli && string.IsNullOrWhiteSpace(key.Text))
             {
                 MessageBox.Show("حط مفتاح API للمزوّد المختار الأول. المفتاح بيتحفظ مشفّر على جهازك بس، ومش بيتبعت لأي حد غير المزوّد نفسه.");
                 return;
@@ -520,13 +566,13 @@ public class MainForm : Form
             data.AiProvider = provider.Text;
             data.AiModel = model.Text.Trim();
             data.McpToolsEnabled = mcpCheck.Checked;
-            SaveApiKey(key.Text);
+            SaveProviderKey(provider.Text, key.Text);
             var d = data.Departments[dept.SelectedIndex];
             send.Enabled = false; send.Text = "الوكيل شغال...";
             output.Text = "جاري التشغيل...";
             try
             {
-                string reply = await RunAgentAsync(provider.Text, model.Text.Trim(), key.Text.Trim(), d, prompt.Text.Trim(),
+                string reply = await RunAgentUnifiedAsync(provider.Text, model.Text.Trim(), key.Text.Trim(), d, prompt.Text.Trim(),
                     mcpCheck.Checked, log => output.AppendText(log + "\r\n"));
                 output.Text = reply;
                 d.Status = "اشتغل " + DateTime.Now.ToString("HH:mm");
@@ -887,7 +933,7 @@ public class MainForm : Form
         updateBtn.Click += async (_, _) => await CheckForUpdatesAsync(manual: true);
         panel.Controls.Add(updateBtn);
 
-        var note = Lbl("ملحوظة: التطبيق ده هو مقر إدارة الشركة الافتراضية على ويندوز — الإدارات والمهام والموافقات والتقارير وتعليمات الوكلاء، وبياناته بتتحفظ في مجلد VirtualCompanyData جنب ملف البرنامج. تشغيل الوكلاء فعليًا بيتم من OpenBot أو أي مزوّد AI تربطه، وتصدير ملفات الوكلاء من صفحة الوكلاء جاهز للتركيب هناك.", 10, false, Muted);
+        var note = Lbl("ملحوظة: التطبيق ده هو مقر إدارة الشركة الافتراضية على ويندوز — الإدارات والمهام والموافقات والتقارير وتعليمات الوكلاء، وبياناته بتتحفظ في مجلد VirtualCompanyData جنب ملف البرنامج. المزوّدون: Groq وGemini وOpenAI وClaude API بمفاتيح مشفّرة على جهازك، وCodex CLI وClaude Code CLI من حساباتك المحلية لو مثبتين. ملحوظة Muse: مفيش API أو MCP endpoint لربط Muse الشخصي كمزوّد جوه التطبيق، فمش هنوعد بكده — لكن التطبيق نفسه MCP server (--mcp-server) وأي عميل MCP يقدر يتصل بيه ويشوف أدوات الشركة.", 10, false, Muted);
         note.SetBounds(60, y + 64, 880, 90);
         panel.Controls.Add(note);
         content.Controls.Add(panel);

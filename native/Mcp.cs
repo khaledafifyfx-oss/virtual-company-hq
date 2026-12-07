@@ -312,7 +312,7 @@ public static class McpServer
     static JsonArray ToolDefinitions() => new()
     {
         Tool("list_departments", "List the virtual company's departments and their AI agents.", Schema()),
-        Tool("list_tasks", "List company tasks, optionally filtered by status.", Schema(("status", "string", "Optional status filter, e.g. مفتوحة or منتهية", false))),
+        Tool("list_tasks", "List company tasks, optionally filtered by status.", Schema(("status", "string", "Optional status filter, e.g. جاي / شغال / مستني موافقتك / خلص", false))),
         Tool("add_task", "Add a new task for a department.", Schema(
             ("title", "string", "Task title", true),
             ("department", "string", "Department name", true),
