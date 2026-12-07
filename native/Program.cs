@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -42,6 +44,10 @@ public class AppData
     public List<Approval> Approvals { get; set; } = new();
     public string OpenBotPath { get; set; } = "";
     public string CompanyName { get; set; } = "شركتي";
+    public string AiProvider { get; set; } = "Groq";
+    public string AiModel { get; set; } = "openai/gpt-oss-120b";
+    // API key encrypted with Windows DPAPI (CurrentUser), never stored in plain text.
+    public string AiKeyProtected { get; set; } = "";
 }
 
 public static class Program
@@ -56,7 +62,7 @@ public static class Program
 
 public class MainForm : Form
 {
-    public const string AppVersion = "1.0.0";
+    public const string AppVersion = "1.1.0";
     const string GitHubRepo = "khaledafifyfx-oss/virtual-company-hq";
     static readonly Color Navy = Color.FromArgb(22, 35, 58);
     static readonly Color Navy2 = Color.FromArgb(31, 48, 77);
@@ -150,6 +156,7 @@ public class MainForm : Form
             TextAlign = ContentAlignment.MiddleCenter, BackColor = Navy2
         };
         sidebar.Controls.Add(NavButton("الإعدادات والربط", ShowSettings));
+        sidebar.Controls.Add(NavButton("تشغيل وكيل AI", ShowAgentChat));
         sidebar.Controls.Add(NavButton("الوكلاء وتعليماتهم", ShowAgents));
         sidebar.Controls.Add(NavButton("التقرير الصباحي", ShowReport));
         sidebar.Controls.Add(NavButton("الموافقات", ShowApprovals));
@@ -383,6 +390,168 @@ public class MainForm : Form
         content.Controls.Add(box);
         content.Controls.Add(list);
         content.Controls.Add(bar);
+    }
+
+    static string ProviderBaseUrl(string provider) => provider switch
+    {
+        "Gemini" => "https://generativelanguage.googleapis.com/v1beta/openai",
+        "OpenAI" => "https://api.openai.com/v1",
+        _ => "https://api.groq.com/openai/v1",
+    };
+
+    static string ProviderDefaultModel(string provider) => provider switch
+    {
+        "Gemini" => "gemini-2.5-flash",
+        "OpenAI" => "gpt-4o-mini",
+        _ => "openai/gpt-oss-120b",
+    };
+
+    string LoadApiKey()
+    {
+        if (string.IsNullOrWhiteSpace(data.AiKeyProtected)) return "";
+        try
+        {
+            byte[] plain = ProtectedData.Unprotect(
+                Convert.FromBase64String(data.AiKeyProtected), null, DataProtectionScope.CurrentUser);
+            return Encoding.UTF8.GetString(plain);
+        }
+        catch { return ""; }
+    }
+
+    void SaveApiKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) { data.AiKeyProtected = ""; SaveData(); return; }
+        byte[] cipher = ProtectedData.Protect(
+            Encoding.UTF8.GetBytes(key.Trim()), null, DataProtectionScope.CurrentUser);
+        data.AiKeyProtected = Convert.ToBase64String(cipher);
+        SaveData();
+    }
+
+    void ShowAgentChat()
+    {
+        SetView("تشغيل وكيل AI — محرك الوكلاء (MVP-1)");
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(20), AutoScroll = true };
+
+        var deptLbl = Lbl("الإدارة / الوكيل", 11, true); deptLbl.SetBounds(700, 8, 240, 30);
+        var dept = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
+        dept.SetBounds(420, 8, 270, 34);
+        dept.Items.AddRange(data.Departments.Select(d => $"{d.Name} — {d.Agent}").Cast<object>().ToArray());
+        if (dept.Items.Count > 0) dept.SelectedIndex = 0;
+
+        var provLbl = Lbl("المزوّد", 11, true); provLbl.SetBounds(280, 8, 120, 30);
+        var provider = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
+        provider.SetBounds(150, 8, 120, 34);
+        provider.Items.AddRange(new object[] { "Groq", "Gemini", "OpenAI" });
+        provider.SelectedItem = provider.Items.Contains(data.AiProvider) ? data.AiProvider : "Groq";
+
+        var modelLbl = Lbl("الموديل (قابل للتعديل)", 11, true); modelLbl.SetBounds(700, 56, 240, 30);
+        var model = new TextBox { Text = data.AiModel, Font = new Font("Segoe UI", 11) };
+        model.SetBounds(420, 56, 270, 34);
+
+        var keyLbl = Lbl("مفتاح API (يتحفظ مشفّر على جهازك)", 11, true); keyLbl.SetBounds(150, 56, 260, 30);
+        var key = new TextBox { Font = new Font("Segoe UI", 11), UseSystemPasswordChar = true };
+        key.SetBounds(20, 88, 390, 34);
+        string savedKey = LoadApiKey();
+        if (!string.IsNullOrEmpty(savedKey)) key.Text = savedKey;
+
+        provider.SelectedIndexChanged += (_, _) =>
+        {
+            // Only swap the model if it is still a known default, never overwrite a custom one.
+            string[] defaults = { "openai/gpt-oss-120b", "gemini-2.5-flash", "gpt-4o-mini" };
+            if (defaults.Contains(model.Text.Trim()))
+                model.Text = ProviderDefaultModel(provider.Text);
+        };
+
+        var promptLbl = Lbl("المهمة / الرسالة للوكيل", 11, true); promptLbl.SetBounds(700, 130, 240, 30);
+        var prompt = new TextBox
+        {
+            Multiline = true, ScrollBars = ScrollBars.Vertical, RightToLeft = RightToLeft.Yes,
+            Font = new Font("Segoe UI", 11), BackColor = Bg
+        };
+        prompt.SetBounds(20, 164, 920, 110);
+
+        var outputLbl = Lbl("رد الوكيل", 11, true); outputLbl.SetBounds(700, 330, 240, 30);
+        var output = new TextBox
+        {
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, RightToLeft = RightToLeft.Yes,
+            Font = new Font("Segoe UI", 11), BackColor = Color.White,
+            Text = "اختار الإدارة واكتب المهمة واضغط «تشغيل الوكيل». الوكيل بيشتغل بتعليمات إدارته، وأي صرف أو إرسال لعميل أو نشر لسه محتاج موافقتك من صفحة الموافقات."
+        };
+        output.SetBounds(20, 364, 920, 190);
+
+        var send = Btn("تشغيل الوكيل"); send.Width = 170; send.Location = new Point(770, 284);
+        var reportBtn = Btn("تقرير صباحي بالذكاء", Navy); reportBtn.Width = 210; reportBtn.Location = new Point(545, 284);
+        reportBtn.Click += (_, _) =>
+        {
+            if (dept.Items.Count > 0) dept.SelectedIndex = 0;
+            prompt.Text = "ده تقرير الشركة الصباحي من بيانات التطبيق. لخّصه في نقاط قصيرة، وطلّع أهم 3 قرارات محتاجة موافقة صاحب الشركة، من غير ما تخترع أرقام مش موجودة:\n\n" + BuildReport();
+        };
+
+        send.Click += async (_, _) =>
+        {
+            if (dept.SelectedIndex < 0) return;
+            if (string.IsNullOrWhiteSpace(key.Text))
+            {
+                MessageBox.Show("حط مفتاح API للمزوّد المختار الأول. المفتاح بيتحفظ مشفّر على جهازك بس، ومش بيتبعت لأي حد غير المزوّد نفسه.");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(prompt.Text)) { MessageBox.Show("اكتب المهمة الأول."); return; }
+            data.AiProvider = provider.Text;
+            data.AiModel = model.Text.Trim();
+            SaveApiKey(key.Text);
+            var d = data.Departments[dept.SelectedIndex];
+            send.Enabled = false; send.Text = "الوكيل شغال...";
+            output.Text = "جاري التشغيل...";
+            try
+            {
+                string reply = await RunAgentAsync(provider.Text, model.Text.Trim(), key.Text.Trim(), d, prompt.Text.Trim());
+                output.Text = reply;
+                d.Status = "اشتغل " + DateTime.Now.ToString("HH:mm");
+                SaveData();
+            }
+            catch (Exception ex)
+            {
+                output.Text = "الوكيل ما اشتغلش:\n" + ex.Message +
+                    "\n\nاتأكد من المفتاح والموديل والنت، وحاول تاني. مفيش حاجة اتنفذت.";
+            }
+            finally { send.Enabled = true; send.Text = "تشغيل الوكيل"; }
+        };
+
+        panel.Controls.AddRange(new Control[]
+        {
+            deptLbl, dept, provLbl, provider, modelLbl, model, keyLbl, key,
+            promptLbl, prompt, send, reportBtn, outputLbl, output
+        });
+        content.Controls.Add(panel);
+    }
+
+    async Task<string> RunAgentAsync(string provider, string model, string apiKey, Department d, string prompt)
+    {
+        using var http = new HttpClient();
+        http.Timeout = TimeSpan.FromSeconds(120);
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        var payload = new
+        {
+            model,
+            messages = new[]
+            {
+                new { role = "system", content = d.Instructions +
+                    "\n\nقواعد ثابتة: رد بالعربية. ما تخترعش أرقام أو أسعار. أي صرف إعلانات أو إرسال لعميل أو نشر أو تغيير سعر محتاج موافقة بشرية صريحة قبل التنفيذ — اقترح بس." },
+                new { role = "user", content = prompt }
+            }
+        };
+        string body = JsonSerializer.Serialize(payload);
+        using var req = new StringContent(body, Encoding.UTF8, "application/json");
+        using var resp = await http.PostAsync(ProviderBaseUrl(provider) + "/chat/completions", req);
+        string text = await resp.Content.ReadAsStringAsync();
+        if (!resp.IsSuccessStatusCode)
+            throw new Exception($"المزوّد {provider} رد بـ {(int)resp.StatusCode}: " +
+                (text.Length > 400 ? text[..400] : text));
+        using var doc = JsonDocument.Parse(text);
+        string? reply = doc.RootElement.GetProperty("choices")[0]
+            .GetProperty("message").GetProperty("content").GetString();
+        if (string.IsNullOrWhiteSpace(reply)) throw new Exception("المزوّد رد من غير محتوى.");
+        return reply;
     }
 
     void ShowSettings()
