@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace VirtualCompany;
 
@@ -48,13 +49,20 @@ public class AppData
     public string AiModel { get; set; } = "openai/gpt-oss-120b";
     // API key encrypted with Windows DPAPI (CurrentUser), never stored in plain text.
     public string AiKeyProtected { get; set; } = "";
+    public List<McpServerConfig> McpServers { get; set; } = new();
+    public bool McpToolsEnabled { get; set; } = false;
 }
 
 public static class Program
 {
     [STAThread]
-    public static void Main()
+    public static void Main(string[] args)
     {
+        if (args.Contains("--mcp-server"))
+        {
+            McpServer.Run();
+            return;
+        }
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
     }
@@ -62,7 +70,7 @@ public static class Program
 
 public class MainForm : Form
 {
-    public const string AppVersion = "1.1.0";
+    public const string AppVersion = "1.2.0";
     const string GitHubRepo = "khaledafifyfx-oss/virtual-company-hq";
     static readonly Color Navy = Color.FromArgb(22, 35, 58);
     static readonly Color Navy2 = Color.FromArgb(31, 48, 77);
@@ -75,6 +83,8 @@ public class MainForm : Form
     AppData data = new();
     Panel content = new();
     Label titleLabel = new();
+    McpClient? mcpTestClient;
+    List<McpToolInfo> mcpTestTools = new();
 
     public MainForm()
     {
@@ -85,6 +95,7 @@ public class MainForm : Form
         BackColor = Bg;
         Font = new Font("Segoe UI", 10);
         LoadData();
+        FormClosing += (_, _) => mcpTestClient?.Dispose();
         BuildShell();
         ShowOffice();
         _ = CheckForUpdatesAsync(manual: false);
@@ -101,7 +112,7 @@ public class MainForm : Form
         else { data = Seed(); SaveData(); }
     }
 
-    AppData Seed() => new()
+    public static AppData Seed() => new()
     {
         Departments = new()
         {
@@ -157,6 +168,7 @@ public class MainForm : Form
         };
         sidebar.Controls.Add(NavButton("الإعدادات والربط", ShowSettings));
         sidebar.Controls.Add(NavButton("تشغيل وكيل AI", ShowAgentChat));
+        sidebar.Controls.Add(NavButton("MCP — أدوات وسيرفرات", ShowMcp));
         sidebar.Controls.Add(NavButton("الوكلاء وتعليماتهم", ShowAgents));
         sidebar.Controls.Add(NavButton("التقرير الصباحي", ShowReport));
         sidebar.Controls.Add(NavButton("الموافقات", ShowApprovals));
@@ -304,7 +316,9 @@ public class MainForm : Form
         if (i >= 0 && i < data.Approvals.Count) { data.Approvals[i].Status = status; SaveData(); ShowApprovals(); }
     }
 
-    string BuildReport()
+    string BuildReport() => BuildReportText(data);
+
+    public static string BuildReportText(AppData data)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"التقرير الصباحي — {data.CompanyName} — {DateTime.Now:yyyy-MM-dd}");
@@ -479,6 +493,13 @@ public class MainForm : Form
         };
         output.SetBounds(20, 364, 920, 190);
 
+        var mcpCheck = new CheckBox
+        {
+            Text = "تفعيل أدوات MCP للوكيل (Groq/OpenAI)",
+            Checked = data.McpToolsEnabled, RightToLeft = RightToLeft.Yes,
+            Font = new Font("Segoe UI", 11), ForeColor = Navy
+        };
+        mcpCheck.SetBounds(20, 288, 340, 30);
         var send = Btn("تشغيل الوكيل"); send.Width = 170; send.Location = new Point(770, 284);
         var reportBtn = Btn("تقرير صباحي بالذكاء", Navy); reportBtn.Width = 210; reportBtn.Location = new Point(545, 284);
         reportBtn.Click += (_, _) =>
@@ -498,13 +519,15 @@ public class MainForm : Form
             if (string.IsNullOrWhiteSpace(prompt.Text)) { MessageBox.Show("اكتب المهمة الأول."); return; }
             data.AiProvider = provider.Text;
             data.AiModel = model.Text.Trim();
+            data.McpToolsEnabled = mcpCheck.Checked;
             SaveApiKey(key.Text);
             var d = data.Departments[dept.SelectedIndex];
             send.Enabled = false; send.Text = "الوكيل شغال...";
             output.Text = "جاري التشغيل...";
             try
             {
-                string reply = await RunAgentAsync(provider.Text, model.Text.Trim(), key.Text.Trim(), d, prompt.Text.Trim());
+                string reply = await RunAgentAsync(provider.Text, model.Text.Trim(), key.Text.Trim(), d, prompt.Text.Trim(),
+                    mcpCheck.Checked, log => output.AppendText(log + "\r\n"));
                 output.Text = reply;
                 d.Status = "اشتغل " + DateTime.Now.ToString("HH:mm");
                 SaveData();
@@ -520,38 +543,317 @@ public class MainForm : Form
         panel.Controls.AddRange(new Control[]
         {
             deptLbl, dept, provLbl, provider, modelLbl, model, keyLbl, key,
-            promptLbl, prompt, send, reportBtn, outputLbl, output
+            promptLbl, prompt, mcpCheck, send, reportBtn, outputLbl, output
         });
         content.Controls.Add(panel);
     }
 
-    async Task<string> RunAgentAsync(string provider, string model, string apiKey, Department d, string prompt)
+    async Task<string> RunAgentAsync(string provider, string model, string apiKey, Department d, string prompt,
+        bool useMcpTools = false, Action<string>? log = null)
     {
         using var http = new HttpClient();
-        http.Timeout = TimeSpan.FromSeconds(120);
+        http.Timeout = TimeSpan.FromSeconds(180);
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        var payload = new
+
+        var clients = new List<McpClient>();
+        var toolMap = new Dictionary<string, (McpClient client, string toolName)>();
+        var toolsArray = new JsonArray();
+        try
         {
-            model,
-            messages = new[]
+            if (useMcpTools && provider == "Gemini")
+                log?.Invoke("⚠ أدوات MCP مش مفعّلة مع Gemini في النسخة دي — الوكيل هيشتغل نصيًا بس. فعّلها مع Groq أو OpenAI.");
+            else if (useMcpTools)
             {
-                new { role = "system", content = d.Instructions +
-                    "\n\nقواعد ثابتة: رد بالعربية. ما تخترعش أرقام أو أسعار. أي صرف إعلانات أو إرسال لعميل أو نشر أو تغيير سعر محتاج موافقة بشرية صريحة قبل التنفيذ — اقترح بس." },
-                new { role = "user", content = prompt }
+                foreach (var cfg in data.McpServers.Where(m => m.Enabled))
+                {
+                    var client = new McpClient(cfg);
+                    try
+                    {
+                        log?.Invoke($"🔌 بيتصل بسيرفر MCP «{cfg.Name}»...");
+                        await client.ConnectAsync();
+                        clients.Add(client);
+                        foreach (var tool in client.Tools)
+                        {
+                            string fn = SanitizeFunctionName(cfg.Name + "__" + tool.Name);
+                            if (toolMap.ContainsKey(fn)) continue;
+                            toolMap[fn] = (client, tool.Name);
+                            JsonNode? schema;
+                            try { schema = JsonNode.Parse(tool.InputSchemaJson); }
+                            catch { schema = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }; }
+                            toolsArray.Add(new JsonObject
+                            {
+                                ["type"] = "function",
+                                ["function"] = new JsonObject
+                                {
+                                    ["name"] = fn,
+                                    ["description"] = tool.Description,
+                                    ["parameters"] = schema
+                                }
+                            });
+                        }
+                        log?.Invoke($"✔ «{cfg.Name}»: {client.Tools.Count} أداة جاهزة.");
+                    }
+                    catch (Exception ex)
+                    {
+                        client.Dispose();
+                        log?.Invoke($"✖ «{cfg.Name}» ما اتصلش: {ex.Message}");
+                    }
+                }
+                if (toolsArray.Count == 0)
+                    log?.Invoke("⚠ مفيش أدوات MCP متاحة — الوكيل هيكمل من غير أدوات. ضيف سيرفر من صفحة MCP.");
             }
+
+            var messages = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["role"] = "system",
+                    ["content"] = d.Instructions +
+                        "\n\nقواعد ثابتة: رد بالعربية. ما تخترعش أرقام أو أسعار. أي صرف إعلانات أو إرسال لعميل أو نشر أو تغيير سعر محتاج موافقة بشرية صريحة قبل التنفيذ — اقترح بس." +
+                        (toolsArray.Count > 0 ? "\nعندك أدوات MCP متاحة، استخدمها لما تحتاج بيانات أو تنفيذ فعلي." : "")
+                },
+                new JsonObject { ["role"] = "user", ["content"] = prompt }
+            };
+
+            const int maxSteps = 6;
+            for (int step = 0; step <= maxSteps; step++)
+            {
+                var payload = new JsonObject { ["model"] = model, ["messages"] = messages.DeepClone() };
+                if (toolsArray.Count > 0)
+                {
+                    payload["tools"] = toolsArray.DeepClone();
+                    payload["tool_choice"] = "auto";
+                }
+                using var req = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+                using var resp = await http.PostAsync(ProviderBaseUrl(provider) + "/chat/completions", req);
+                string text = await resp.Content.ReadAsStringAsync();
+                if (!resp.IsSuccessStatusCode)
+                    throw new Exception($"المزوّد {provider} رد بـ {(int)resp.StatusCode}: " +
+                        (text.Length > 400 ? text[..400] : text));
+                var doc = JsonNode.Parse(text) as JsonObject;
+                var message = doc?["choices"]?[0]?["message"] as JsonObject
+                    ?? throw new Exception("المزوّد رد بشكل غير متوقع.");
+                var toolCalls = message["tool_calls"] as JsonArray;
+                if (toolCalls == null || toolCalls.Count == 0)
+                {
+                    string reply = message["content"]?.GetValue<string>() ?? "";
+                    if (string.IsNullOrWhiteSpace(reply)) throw new Exception("المزوّد رد من غير محتوى.");
+                    return reply;
+                }
+                if (step == maxSteps)
+                    return "الوكيل وصل لحد خطوات الأدوات (" + maxSteps + ") من غير رد نهائي. راجع سجل استدعاءات الأدوات فوق.";
+                messages.Add(message.DeepClone());
+                foreach (var call in toolCalls.OfType<JsonObject>())
+                {
+                    string callId = call["id"]?.GetValue<string>() ?? "";
+                    string fn = call["function"]?["name"]?.GetValue<string>() ?? "";
+                    string argsJson = call["function"]?["arguments"]?.GetValue<string>() ?? "{}";
+                    string resultText;
+                    if (!toolMap.TryGetValue(fn, out var target))
+                    {
+                        resultText = $"أداة غير معروفة: {fn}";
+                        log?.Invoke($"🛠 {fn} ← {resultText}");
+                    }
+                    else
+                    {
+                        log?.Invoke($"🛠 استدعاء أداة {target.client.ServerName}/{target.toolName} بوسائط: {Truncate(argsJson, 300)}");
+                        try
+                        {
+                            var argsObj = JsonNode.Parse(string.IsNullOrWhiteSpace(argsJson) ? "{}" : argsJson) as JsonObject
+                                ?? new JsonObject();
+                            resultText = await target.client.CallToolAsync(target.toolName, argsObj);
+                            log?.Invoke($"✔ نتيجة {target.toolName}: {Truncate(resultText, 500)}");
+                        }
+                        catch (Exception ex)
+                        {
+                            resultText = "خطأ في تنفيذ الأداة: " + ex.Message;
+                            log?.Invoke($"✖ {resultText}");
+                        }
+                    }
+                    messages.Add(new JsonObject
+                    {
+                        ["role"] = "tool",
+                        ["tool_call_id"] = callId,
+                        ["content"] = Truncate(resultText, 8000)
+                    });
+                }
+            }
+            return "";
+        }
+        finally
+        {
+            foreach (var c in clients) c.Dispose();
+        }
+    }
+
+    static string SanitizeFunctionName(string name)
+    {
+        var sb = new StringBuilder();
+        foreach (char ch in name)
+            sb.Append(char.IsLetterOrDigit(ch) || ch == '_' || ch == '-' ? ch : '_');
+        string result = sb.ToString();
+        return result.Length > 64 ? result[..64] : result;
+    }
+
+    static string Truncate(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "...";
+
+    void ShowMcp()
+    {
+        SetView("MCP — سيرفرات أدوات للوكلاء + سيرفر الشركة");
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(20), AutoScroll = true };
+
+        var listLbl = Lbl("سيرفرات MCP المحفوظة", 11, true); listLbl.SetBounds(700, 8, 240, 30);
+        var list = new ListBox { Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes };
+        list.SetBounds(640, 42, 300, 150);
+        void RefreshList()
+        {
+            list.Items.Clear();
+            foreach (var m in data.McpServers)
+                list.Items.Add((m.Enabled ? "✔ " : "✖ ") + m.Name);
+        }
+        RefreshList();
+
+        var nameLbl = Lbl("الاسم", 11, true); nameLbl.SetBounds(480, 8, 140, 30);
+        var name = new TextBox { Font = new Font("Segoe UI", 11) }; name.SetBounds(300, 8, 170, 34);
+        var cmdLbl = Lbl("أمر التشغيل", 11, true); cmdLbl.SetBounds(480, 52, 140, 30);
+        var cmd = new TextBox { Font = new Font("Segoe UI", 11), PlaceholderText = "مثال: npx.cmd" };
+        cmd.SetBounds(20, 52, 450, 34);
+        var argsLbl = Lbl("الوسائط", 11, true); argsLbl.SetBounds(480, 96, 140, 30);
+        var args = new TextBox { Font = new Font("Segoe UI", 11), PlaceholderText = "مثال: -y @modelcontextprotocol/server-filesystem C:\\data" };
+        args.SetBounds(20, 96, 450, 34);
+        var enabled = new CheckBox
+        {
+            Text = "مفعّل للوكلاء", Checked = true, RightToLeft = RightToLeft.Yes,
+            Font = new Font("Segoe UI", 11), ForeColor = Navy
         };
-        string body = JsonSerializer.Serialize(payload);
-        using var req = new StringContent(body, Encoding.UTF8, "application/json");
-        using var resp = await http.PostAsync(ProviderBaseUrl(provider) + "/chat/completions", req);
-        string text = await resp.Content.ReadAsStringAsync();
-        if (!resp.IsSuccessStatusCode)
-            throw new Exception($"المزوّد {provider} رد بـ {(int)resp.StatusCode}: " +
-                (text.Length > 400 ? text[..400] : text));
-        using var doc = JsonDocument.Parse(text);
-        string? reply = doc.RootElement.GetProperty("choices")[0]
-            .GetProperty("message").GetProperty("content").GetString();
-        if (string.IsNullOrWhiteSpace(reply)) throw new Exception("المزوّد رد من غير محتوى.");
-        return reply;
+        enabled.SetBounds(480, 140, 140, 30);
+
+        list.SelectedIndexChanged += (_, _) =>
+        {
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= data.McpServers.Count) return;
+            var m = data.McpServers[list.SelectedIndex];
+            name.Text = m.Name; cmd.Text = m.Command; args.Text = m.Args; enabled.Checked = m.Enabled;
+        };
+
+        var saveBtn = Btn("حفظ السيرفر"); saveBtn.Width = 140; saveBtn.Location = new Point(330, 140);
+        saveBtn.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(name.Text) || string.IsNullOrWhiteSpace(cmd.Text))
+            { MessageBox.Show("الاسم وأمر التشغيل مطلوبين."); return; }
+            var cfg = new McpServerConfig
+            {
+                Name = name.Text.Trim(), Command = cmd.Text.Trim(),
+                Args = args.Text.Trim(), Enabled = enabled.Checked
+            };
+            int existing = data.McpServers.FindIndex(m => m.Name == cfg.Name);
+            if (existing >= 0) data.McpServers[existing] = cfg;
+            else data.McpServers.Add(cfg);
+            SaveData(); RefreshList();
+            MessageBox.Show("اتحفظ سيرفر MCP «" + cfg.Name + "».");
+        };
+        var delBtn = Btn("حذف", Color.FromArgb(178, 44, 44)); delBtn.Width = 100; delBtn.Location = new Point(215, 140);
+        delBtn.Click += (_, _) =>
+        {
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= data.McpServers.Count) return;
+            data.McpServers.RemoveAt(list.SelectedIndex);
+            SaveData(); RefreshList();
+        };
+
+        var toolsLbl = Lbl("أدوات السيرفر المتصل", 11, true); toolsLbl.SetBounds(700, 202, 240, 30);
+        var tools = new ListBox { Font = new Font("Segoe UI", 11) };
+        tools.SetBounds(640, 236, 300, 150);
+
+        var outputLbl = Lbl("النتيجة / السجل", 11, true); outputLbl.SetBounds(300, 202, 320, 30);
+        var output = new TextBox
+        {
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, RightToLeft = RightToLeft.Yes,
+            Font = new Font("Segoe UI", 11), BackColor = Bg,
+            Text = "ضيف سيرفر MCP واضغط «اتصال واختبار» عشان تشوف أدواته، أو انسخ إعداد سيرفر الشركة تحت عشان تربطه بـ Claude Code أو OpenBot."
+        };
+        output.SetBounds(20, 236, 600, 150);
+
+        var connectBtn = Btn("اتصال واختبار", Navy); connectBtn.Width = 160; connectBtn.Location = new Point(20, 140);
+        connectBtn.Click += async (_, _) =>
+        {
+            if (list.SelectedIndex < 0 || list.SelectedIndex >= data.McpServers.Count)
+            { MessageBox.Show("اختار سيرفر من القائمة الأول (واحفظه لو جديد)."); return; }
+            var cfg = data.McpServers[list.SelectedIndex];
+            connectBtn.Enabled = false; connectBtn.Text = "بيتصل...";
+            output.Text = $"بيتصل بـ «{cfg.Name}» ({cfg.Command} {cfg.Args})...";
+            try
+            {
+                mcpTestClient?.Dispose();
+                mcpTestClient = new McpClient(cfg);
+                await mcpTestClient.ConnectAsync();
+                mcpTestTools = mcpTestClient.Tools;
+                tools.Items.Clear();
+                foreach (var t in mcpTestTools) tools.Items.Add(t.Name);
+                output.Text = $"✔ اتصل بـ «{cfg.Name}» — {mcpTestTools.Count} أداة:\r\n" +
+                    string.Join("\r\n", mcpTestTools.Select(t => $"• {t.Name}: {t.Description}"));
+            }
+            catch (Exception ex)
+            {
+                output.Text = "الاتصال فشل:\r\n" + ex.Message +
+                    "\r\n\r\nاتأكد إن الأمر شغال على جهازك (على ويندوز جرّب npx.cmd بدل npx) وإن الوسائط صح.";
+                mcpTestClient?.Dispose(); mcpTestClient = null; mcpTestTools = new();
+                tools.Items.Clear();
+            }
+            finally { connectBtn.Enabled = true; connectBtn.Text = "اتصال واختبار"; }
+        };
+
+        var callArgsLbl = Lbl("وسائط الأداة (JSON)", 11, true); callArgsLbl.SetBounds(300, 396, 320, 30);
+        var callArgs = new TextBox { Text = "{}", Font = new Font("Consolas", 11) };
+        callArgs.SetBounds(20, 430, 600, 34);
+        var callBtn = Btn("استدعاء الأداة المختارة"); callBtn.Width = 210; callBtn.Location = new Point(730, 396);
+        callBtn.Click += async (_, _) =>
+        {
+            if (mcpTestClient == null || tools.SelectedIndex < 0 || tools.SelectedIndex >= mcpTestTools.Count)
+            { MessageBox.Show("اتصل بسيرفر واختار أداة الأول."); return; }
+            JsonObject argsObj;
+            try { argsObj = JsonNode.Parse(callArgs.Text) as JsonObject ?? new JsonObject(); }
+            catch { MessageBox.Show("الوسائط مش JSON صح. مثال: {\"path\": \"C:\\\\data\"}"); return; }
+            var tool = mcpTestTools[tools.SelectedIndex];
+            callBtn.Enabled = false;
+            output.Text = $"بيستدعي {tool.Name}...";
+            try
+            {
+                string result = await mcpTestClient.CallToolAsync(tool.Name, argsObj);
+                output.Text = $"✔ {tool.Name}:\r\n{result}";
+            }
+            catch (Exception ex) { output.Text = "الاستدعاء فشل:\r\n" + ex.Message; }
+            finally { callBtn.Enabled = true; }
+        };
+
+        var copyCfg = Btn("نسخ إعداد سيرفر الشركة (JSON)", Navy); copyCfg.Width = 290; copyCfg.Location = new Point(650, 474);
+        copyCfg.Click += (_, _) =>
+        {
+            string exe = Environment.ProcessPath ?? Application.ExecutablePath;
+            var cfgJson = new JsonObject
+            {
+                ["mcpServers"] = new JsonObject
+                {
+                    ["virtual-company"] = new JsonObject
+                    {
+                        ["command"] = exe,
+                        ["args"] = new JsonArray { "--mcp-server" }
+                    }
+                }
+            };
+            Clipboard.SetText(cfgJson.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            MessageBox.Show("اتنسخ الإعداد. الصقه في إعدادات MCP بتاعة Claude Code أو OpenBot، وهيشوفوا أدوات الشركة: list_departments, list_tasks, add_task, list_approvals, request_approval, morning_report.");
+        };
+
+        var note = Lbl("سيرفر الشركة: نفس ملف البرنامج بيشتغل كسيرفر MCP لما يتنادى بـ --mcp-server، وبيقرأ ويكتب نفس بيانات VirtualCompanyData. وأدوات السيرفرات اللي تضيفها هنا يقدر الوكيل يستخدمها من صفحة «تشغيل وكيل AI» لما تفعّل خيار أدوات MCP.", 10, false, Muted);
+        note.SetBounds(20, 474, 610, 80);
+
+        panel.Controls.AddRange(new Control[]
+        {
+            listLbl, list, nameLbl, name, cmdLbl, cmd, argsLbl, args, enabled,
+            saveBtn, delBtn, connectBtn, toolsLbl, tools, outputLbl, output,
+            callArgsLbl, callArgs, callBtn, copyCfg, note
+        });
+        content.Controls.Add(panel);
     }
 
     void ShowSettings()
