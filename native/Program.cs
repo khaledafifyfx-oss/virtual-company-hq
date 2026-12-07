@@ -1,0 +1,489 @@
+using System.Diagnostics;
+using System.Net.Http;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+namespace VirtualCompany;
+
+public class Department
+{
+    public string Name { get; set; } = "";
+    public string Agent { get; set; } = "";
+    public string Role { get; set; } = "";
+    public string Status { get; set; } = "جاهز";
+    public string Kpi { get; set; } = "";
+    public string Instructions { get; set; } = "";
+    public string SystemUrl { get; set; } = "";
+}
+
+public class WorkTask
+{
+    public string Title { get; set; } = "";
+    public string Department { get; set; } = "";
+    public string Priority { get; set; } = "متوسطة";
+    public string Status { get; set; } = "مفتوحة";
+    public string Created { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+}
+
+public class Approval
+{
+    public string Title { get; set; } = "";
+    public string Department { get; set; } = "";
+    public string Details { get; set; } = "";
+    public string Status { get; set; } = "منتظرة موافقة";
+    public string Created { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+}
+
+public class AppData
+{
+    public List<Department> Departments { get; set; } = new();
+    public List<WorkTask> Tasks { get; set; } = new();
+    public List<Approval> Approvals { get; set; } = new();
+    public string OpenBotPath { get; set; } = "";
+    public string CompanyName { get; set; } = "شركتي";
+}
+
+public static class Program
+{
+    [STAThread]
+    public static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        Application.Run(new MainForm());
+    }
+}
+
+public class MainForm : Form
+{
+    public const string AppVersion = "1.0.0";
+    const string GitHubRepo = "khaledafifyfx-oss/virtual-company-hq";
+    static readonly Color Navy = Color.FromArgb(22, 35, 58);
+    static readonly Color Navy2 = Color.FromArgb(31, 48, 77);
+    static readonly Color Green = Color.FromArgb(31, 122, 92);
+    static readonly Color Bg = Color.FromArgb(244, 246, 248);
+    static readonly Color Muted = Color.FromArgb(100, 112, 128);
+
+    readonly string dataDir = Path.Combine(AppContext.BaseDirectory, "VirtualCompanyData");
+    string DataFile => Path.Combine(dataDir, "data.json");
+    AppData data = new();
+    Panel content = new();
+    Label titleLabel = new();
+
+    public MainForm()
+    {
+        Text = $"الشركة الافتراضية — Virtual Company HQ v{AppVersion}";
+        Width = 1280; Height = 800;
+        MinimumSize = new Size(1024, 640);
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Bg;
+        Font = new Font("Segoe UI", 10);
+        LoadData();
+        BuildShell();
+        ShowOffice();
+        _ = CheckForUpdatesAsync(manual: false);
+    }
+
+    void LoadData()
+    {
+        Directory.CreateDirectory(dataDir);
+        if (File.Exists(DataFile))
+        {
+            try { data = JsonSerializer.Deserialize<AppData>(File.ReadAllText(DataFile)) ?? Seed(); }
+            catch { data = Seed(); }
+        }
+        else { data = Seed(); SaveData(); }
+    }
+
+    AppData Seed() => new()
+    {
+        Departments = new()
+        {
+            new(){ Name="الإدارة العامة", Agent="المدير العام", Role="توزيع المهام والتقارير اليومية ورفع القرارات", Kpi="تقرير صباحي ومسائي", Instructions="أنت المدير العام للشركة الافتراضية. استقبل الهدف من صاحب الشركة، وزّعه على الإدارات، تابع التنفيذ، واجمع تقريرًا صباحيًا ومسائيًا مختصرًا بالأرقام والقرارات المطلوبة. لا تنفّذ صرفًا أو إرسالًا لعميل أو نشرًا بدون موافقة بشرية." },
+            new(){ Name="التسويق والإعلانات", Agent="وكيل التسويق", Role="مراقبة حملات Meta وجودة الليدز عبر Alradar", Kpi="CPL وتكلفة الليد المؤهل", SystemUrl="https://alradar.duckdns.org", Instructions="راقب حملات Meta الإعلانية: الصرف، الليدز، CPL، وجودة الليد. اقترح إيقاف أو زيادة ميزانية بالأرقام، والتنفيذ بعد موافقة صاحب الشركة فقط." },
+            new(){ Name="المبيعات ومتابعة الليدز", Agent="وكيل المبيعات", Role="ليدز جديدة وغير متابَعَة ومتأخرة ورسائل متابعة", Kpi="زمن أول متابعة ونسبة التحويل", Instructions="تابع الليدز الجديدة وغير المتابَعَة والمتأخرة. جهّز مسودة رسالة متابعة لكل ليد، ولا ترسل أي رسالة لعميل قبل الموافقة. سجّل نتيجة كل متابعة." },
+            new(){ Name="المحتوى وSEO", Agent="وكيل المحتوى", Role="مقالات المدونة وسكربتات الريلز وصفحات المشاريع", Kpi="مقال أسبوعيًا وترتيب البحث", SystemUrl="https://royalhills-egy.com/blog/", Instructions="اكتب مقالات وسكربتات مبنية على أرقام موثقة من كتالوج المشاريع فقط. لا تخترع أسعارًا. النشر بعد مراجعة وموافقة صاحب الشركة." },
+            new(){ Name="العمليات والموارد البشرية", Agent="وكيل العمليات", Role="الحضور والغياب والإجازات والمهام عبر Dawam", Kpi="غياب وتأخير ومهام متأخرة", SystemUrl="https://dawam.duckdns.org", Instructions="راجع بيانات الحضور والانصراف والإجازات والمهام المتأخرة يوميًا، ونبّه صاحب الشركة بالغياب والتأخير بالأسماء." },
+            new(){ Name="المالية والتقارير", Agent="وكيل المالية", Role="صرف الإعلانات والعقود والعمولات — تقارير فقط", Kpi="صرف شهري وتكلفة ليد", Instructions="اجمع أرقام الصرف والعقود والعمولات من المصادر المتصلة وقدم تقارير دقيقة. قراءة وتقارير فقط، بدون أي حركة مالية." },
+            new(){ Name="خدمة العملاء", Agent="وكيل خدمة العملاء", Role="تصنيف الاستفسارات ومسودات ردود واتساب", Kpi="زمن الرد ورضا العملاء", Instructions="صنّف استفسارات العملاء وجهّز مسودات ردود دقيقة من بيانات المشاريع. صعّد الشكاوى وأسئلة الأسعار النهائية لصاحب الشركة." },
+            new(){ Name="البحث والمنافسين", Agent="وكيل البحث", Role="أسعار المنافسين وأخبار السوق بمصادر", Kpi="تقرير منافسين أسبوعي", Instructions="تابع أسعار ومشاريع المنافسين وأخبار السوق من مصادر موثقة، وافصل الرقم المؤكد عن المتضارب، مع رابط المصدر." },
+        },
+        Tasks = new()
+        {
+            new(){ Title="إعداد التقرير الصباحي الأول", Department="الإدارة العامة", Priority="عالية" },
+            new(){ Title="مراجعة الليدز غير المتابَعَة", Department="المبيعات ومتابعة الليدز", Priority="عالية" },
+            new(){ Title="مراجعة أداء حملات الأسبوع", Department="التسويق والإعلانات", Priority="متوسطة" },
+        },
+        Approvals = new()
+        {
+            new(){ Title="مثال: اعتماد رسالة متابعة ليد", Department="المبيعات ومتابعة الليدز", Details="دي موافقة تجريبية عشان تشوف الشكل. امسحها أو ارفضها وابدأ بموافقات حقيقية." },
+        }
+    };
+
+    void SaveData()
+    {
+        Directory.CreateDirectory(dataDir);
+        var opts = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        File.WriteAllText(DataFile, JsonSerializer.Serialize(data, opts), Encoding.UTF8);
+    }
+
+    Button NavButton(string text, Action onClick)
+    {
+        var b = new Button
+        {
+            Text = text, Dock = DockStyle.Top, Height = 46, FlatStyle = FlatStyle.Flat,
+            BackColor = Navy, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleRight,
+            Font = new Font("Segoe UI", 11, FontStyle.Bold), Cursor = Cursors.Hand
+        };
+        b.FlatAppearance.BorderSize = 0;
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    void BuildShell()
+    {
+        var sidebar = new Panel { Dock = DockStyle.Right, Width = 240, BackColor = Navy };
+        var logo = new Label
+        {
+            Text = "الشركة الافتراضية\nVirtual Company HQ", Dock = DockStyle.Top, Height = 92,
+            ForeColor = Color.White, Font = new Font("Segoe UI", 15, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleCenter, BackColor = Navy2
+        };
+        sidebar.Controls.Add(NavButton("الإعدادات والربط", ShowSettings));
+        sidebar.Controls.Add(NavButton("الوكلاء وتعليماتهم", ShowAgents));
+        sidebar.Controls.Add(NavButton("التقرير الصباحي", ShowReport));
+        sidebar.Controls.Add(NavButton("الموافقات", ShowApprovals));
+        sidebar.Controls.Add(NavButton("المهام", ShowTasks));
+        sidebar.Controls.Add(NavButton("المكتب الافتراضي", ShowOffice));
+        sidebar.Controls.Add(logo);
+
+        var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Color.White };
+        titleLabel = new Label
+        {
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight,
+            Font = new Font("Segoe UI", 16, FontStyle.Bold), ForeColor = Navy,
+            Padding = new Padding(0, 0, 24, 0)
+        };
+        header.Controls.Add(titleLabel);
+
+        content = new Panel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(20), AutoScroll = true };
+        Controls.Add(content);
+        Controls.Add(header);
+        Controls.Add(sidebar);
+    }
+
+    void SetView(string title)
+    {
+        titleLabel.Text = title;
+        content.Controls.Clear();
+    }
+
+    Label Lbl(string text, float size = 10, bool bold = false, Color? color = null) => new()
+    {
+        Text = text, AutoSize = false, TextAlign = ContentAlignment.MiddleRight,
+        Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
+        ForeColor = color ?? Navy
+    };
+
+    Button Btn(string text, Color? bg = null)
+    {
+        var b = new Button
+        {
+            Text = text, Height = 38, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+            BackColor = bg ?? Green, ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10, FontStyle.Bold)
+        };
+        b.FlatAppearance.BorderSize = 0;
+        return b;
+    }
+
+    void ShowOffice()
+    {
+        SetView("المكتب الافتراضي — إدارات الشركة");
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, RightToLeft = RightToLeft.Yes };
+        foreach (var d in data.Departments)
+        {
+            int open = data.Tasks.Count(t => t.Department == d.Name && t.Status == "مفتوحة");
+            int waiting = data.Approvals.Count(a => a.Department == d.Name && a.Status == "منتظرة موافقة");
+            var card = new Panel { Width = 330, Height = 196, BackColor = Color.White, Margin = new Padding(10), BorderStyle = BorderStyle.FixedSingle };
+            var head = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Navy };
+            head.Controls.Add(new Label { Text = d.Name, Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 12, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 14, 0) });
+            var body = new Label
+            {
+                Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopRight, Padding = new Padding(14),
+                Font = new Font("Segoe UI", 10), ForeColor = Navy,
+                Text = $"{d.Agent}\n{d.Role}\n\nالحالة: {d.Status}   |   مهام مفتوحة: {open}   |   موافقات منتظرة: {waiting}\nالمؤشر: {d.Kpi}"
+            };
+            card.Controls.Add(body);
+            card.Controls.Add(head);
+            flow.Controls.Add(card);
+        }
+        content.Controls.Add(flow);
+    }
+
+    DataGridView Grid()
+    {
+        var g = new DataGridView
+        {
+            Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
+            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RightToLeft = RightToLeft.Yes,
+            BackgroundColor = Color.White, Font = new Font("Segoe UI", 10), RowHeadersVisible = false
+        };
+        g.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 10, FontStyle.Bold);
+        g.ColumnHeadersDefaultCellStyle.BackColor = Navy;
+        g.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
+        g.EnableHeadersVisualStyles = false;
+        return g;
+    }
+
+    void ShowTasks()
+    {
+        SetView("المهام");
+        var grid = Grid();
+        grid.Columns.Add("Title", "المهمة"); grid.Columns.Add("Dept", "الإدارة");
+        grid.Columns.Add("Priority", "الأولوية"); grid.Columns.Add("Status", "الحالة"); grid.Columns.Add("Created", "اتعملت");
+        foreach (var t in data.Tasks) grid.Rows.Add(t.Title, t.Department, t.Priority, t.Status, t.Created);
+
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 112, BackColor = Color.White, Padding = new Padding(12) };
+        var txt = new TextBox { Width = 420, Height = 36, Font = new Font("Segoe UI", 11), PlaceholderText = "اكتب مهمة جديدة...", RightToLeft = RightToLeft.Yes };
+        var dept = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
+        dept.Items.AddRange(data.Departments.Select(d => d.Name).Cast<object>().ToArray());
+        if (dept.Items.Count > 0) dept.SelectedIndex = 0;
+        var add = Btn("إضافة مهمة"); add.Width = 140;
+        add.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(txt.Text)) return;
+            data.Tasks.Insert(0, new WorkTask { Title = txt.Text.Trim(), Department = dept.Text });
+            SaveData(); ShowTasks();
+        };
+        var done = Btn("إنهاء المحددة", Navy); done.Width = 150;
+        done.Click += (_, _) =>
+        {
+            if (grid.CurrentRow == null) return;
+            int i = grid.CurrentRow.Index;
+            if (i >= 0 && i < data.Tasks.Count) { data.Tasks[i].Status = "منتهية"; SaveData(); ShowTasks(); }
+        };
+        txt.Location = new Point(560, 14); dept.Location = new Point(300, 14);
+        add.Location = new Point(140, 12); done.Location = new Point(560, 60);
+        bar.Controls.AddRange(new Control[] { txt, dept, add, done });
+        content.Controls.Add(grid);
+        content.Controls.Add(bar);
+    }
+
+    void ShowApprovals()
+    {
+        SetView("الموافقات — مفيش تنفيذ من غير موافقتك");
+        var grid = Grid();
+        grid.Columns.Add("Title", "الطلب"); grid.Columns.Add("Dept", "الإدارة");
+        grid.Columns.Add("Details", "التفاصيل"); grid.Columns.Add("Status", "الحالة"); grid.Columns.Add("Created", "اتعمل");
+        foreach (var a in data.Approvals) grid.Rows.Add(a.Title, a.Department, a.Details, a.Status, a.Created);
+
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.White, Padding = new Padding(12) };
+        var ok = Btn("موافقة"); ok.Width = 140;
+        var no = Btn("رفض", Color.FromArgb(178, 44, 44)); no.Width = 140;
+        ok.Click += (_, _) => Decide(grid, "تمت الموافقة");
+        no.Click += (_, _) => Decide(grid, "مرفوضة");
+        ok.Location = new Point(820, 12); no.Location = new Point(660, 12);
+        bar.Controls.AddRange(new Control[] { ok, no });
+        content.Controls.Add(grid);
+        content.Controls.Add(bar);
+    }
+
+    void Decide(DataGridView grid, string status)
+    {
+        if (grid.CurrentRow == null) return;
+        int i = grid.CurrentRow.Index;
+        if (i >= 0 && i < data.Approvals.Count) { data.Approvals[i].Status = status; SaveData(); ShowApprovals(); }
+    }
+
+    string BuildReport()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"التقرير الصباحي — {data.CompanyName} — {DateTime.Now:yyyy-MM-dd}");
+        sb.AppendLine(new string('=', 48));
+        foreach (var d in data.Departments)
+        {
+            int open = data.Tasks.Count(t => t.Department == d.Name && t.Status == "مفتوحة");
+            int waiting = data.Approvals.Count(a => a.Department == d.Name && a.Status == "منتظرة موافقة");
+            sb.AppendLine($"• {d.Name} ({d.Agent}): الحالة {d.Status}، مهام مفتوحة {open}، موافقات منتظرة {waiting}. المؤشر: {d.Kpi}");
+        }
+        sb.AppendLine();
+        sb.AppendLine("أهم المهام المفتوحة:");
+        foreach (var t in data.Tasks.Where(t => t.Status == "مفتوحة").Take(10))
+            sb.AppendLine($"- [{t.Priority}] {t.Title} — {t.Department}");
+        sb.AppendLine();
+        sb.AppendLine("قرارات منتظرة موافقتك:");
+        var waitingApprovals = data.Approvals.Where(a => a.Status == "منتظرة موافقة").ToList();
+        if (waitingApprovals.Count == 0) sb.AppendLine("- مفيش قرارات منتظرة.");
+        foreach (var a in waitingApprovals) sb.AppendLine($"- {a.Title} — {a.Department}: {a.Details}");
+        return sb.ToString();
+    }
+
+    void ShowReport()
+    {
+        SetView("التقرير الصباحي");
+        var box = new TextBox
+        {
+            Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+            Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes, Text = BuildReport(), BackColor = Color.White
+        };
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.White, Padding = new Padding(12) };
+        var copy = Btn("نسخ التقرير"); copy.Width = 150;
+        copy.Click += (_, _) => { Clipboard.SetText(box.Text); MessageBox.Show("اتنسخ التقرير."); };
+        var save = Btn("حفظ كملف نصي", Navy); save.Width = 170;
+        save.Click += (_, _) =>
+        {
+            string path = Path.Combine(dataDir, $"report-{DateTime.Now:yyyy-MM-dd}.txt");
+            File.WriteAllText(path, box.Text, Encoding.UTF8);
+            MessageBox.Show("اتحفظ في:\n" + path);
+        };
+        copy.Location = new Point(820, 12); save.Location = new Point(630, 12);
+        bar.Controls.AddRange(new Control[] { copy, save });
+        content.Controls.Add(box);
+        content.Controls.Add(bar);
+    }
+
+    void ShowAgents()
+    {
+        SetView("الوكلاء وتعليماتهم — جاهزة للتركيب في OpenBot");
+        var list = new ListBox { Dock = DockStyle.Right, Width = 280, Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes };
+        foreach (var d in data.Departments) list.Items.Add($"{d.Name} — {d.Agent}");
+        var box = new TextBox
+        {
+            Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
+            Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes, BackColor = Color.White
+        };
+        list.SelectedIndexChanged += (_, _) =>
+        {
+            if (list.SelectedIndex >= 0) box.Text = data.Departments[list.SelectedIndex].Instructions;
+        };
+        if (list.Items.Count > 0) list.SelectedIndex = 0;
+
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.White, Padding = new Padding(12) };
+        var saveBtn = Btn("حفظ التعليمات"); saveBtn.Width = 160;
+        saveBtn.Click += (_, _) =>
+        {
+            if (list.SelectedIndex < 0) return;
+            data.Departments[list.SelectedIndex].Instructions = box.Text;
+            SaveData(); MessageBox.Show("اتحفظت التعليمات.");
+        };
+        var export = Btn("تصدير ملفات الوكلاء", Navy); export.Width = 200;
+        export.Click += (_, _) =>
+        {
+            string dir = Path.Combine(dataDir, "agents");
+            Directory.CreateDirectory(dir);
+            foreach (var d in data.Departments)
+                File.WriteAllText(Path.Combine(dir, d.Agent + ".md"),
+                    $"# {d.Agent} — {d.Name}\n\nالدور: {d.Role}\nالمؤشر: {d.Kpi}\n\n## التعليمات\n{d.Instructions}\n", Encoding.UTF8);
+            MessageBox.Show("اتصدّرت ملفات الوكلاء في:\n" + dir);
+        };
+        saveBtn.Location = new Point(820, 12); export.Location = new Point(600, 12);
+        bar.Controls.AddRange(new Control[] { saveBtn, export });
+        content.Controls.Add(box);
+        content.Controls.Add(list);
+        content.Controls.Add(bar);
+    }
+
+    void ShowSettings()
+    {
+        SetView("الإعدادات والربط بأنظمة الشركة الحقيقية");
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(24), AutoScroll = true };
+        int y = 10;
+        TextBox Field(string label, string value)
+        {
+            var l = Lbl(label, 11, true); l.SetBounds(620, y, 320, 30); panel.Controls.Add(l);
+            var t = new TextBox { Text = value, Font = new Font("Segoe UI", 11) };
+            t.SetBounds(60, y, 540, 34); panel.Controls.Add(t);
+            y += 52; return t;
+        }
+        var company = Field("اسم الشركة", data.CompanyName);
+        var openBot = Field("مسار OpenBot على الجهاز (اختياري)", data.OpenBotPath);
+        var urls = new List<(Department d, TextBox t)>();
+        foreach (var d in data.Departments.Where(d => !string.IsNullOrWhiteSpace(d.SystemUrl)))
+            urls.Add((d, Field("رابط نظام: " + d.Name, d.SystemUrl)));
+
+        var saveBtn = Btn("حفظ الإعدادات"); saveBtn.Width = 170; saveBtn.Location = new Point(770, y + 8);
+        saveBtn.Click += (_, _) =>
+        {
+            data.CompanyName = company.Text.Trim();
+            data.OpenBotPath = openBot.Text.Trim();
+            foreach (var (d, t) in urls) d.SystemUrl = t.Text.Trim();
+            SaveData(); MessageBox.Show("اتحفظت الإعدادات.");
+        };
+        panel.Controls.Add(saveBtn);
+        var updateBtn = Btn("التحقق من التحديثات", Navy); updateBtn.Width = 200; updateBtn.Location = new Point(550, y + 8);
+        updateBtn.Click += async (_, _) => await CheckForUpdatesAsync(manual: true);
+        panel.Controls.Add(updateBtn);
+
+        var note = Lbl("ملحوظة: التطبيق ده هو مقر إدارة الشركة الافتراضية على ويندوز — الإدارات والمهام والموافقات والتقارير وتعليمات الوكلاء، وبياناته بتتحفظ في مجلد VirtualCompanyData جنب ملف البرنامج. تشغيل الوكلاء فعليًا بيتم من OpenBot أو أي مزوّد AI تربطه، وتصدير ملفات الوكلاء من صفحة الوكلاء جاهز للتركيب هناك.", 10, false, Muted);
+        note.SetBounds(60, y + 64, 880, 90);
+        panel.Controls.Add(note);
+        content.Controls.Add(panel);
+    }
+
+    async Task CheckForUpdatesAsync(bool manual)
+    {
+        try
+        {
+            using var http = new HttpClient();
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("VirtualCompanyHQ");
+            http.Timeout = TimeSpan.FromSeconds(20);
+            string json = await http.GetStringAsync($"https://api.github.com/repos/{GitHubRepo}/releases/latest");
+            using var doc = JsonDocument.Parse(json);
+            string tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+            string latest = tag.TrimStart('v', 'V');
+            if (!IsNewer(latest, AppVersion))
+            {
+                if (manual) MessageBox.Show($"إنت على أحدث نسخة v{AppVersion}.");
+                return;
+            }
+            string? url = null;
+            foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
+            {
+                string name = asset.GetProperty("name").GetString() ?? "";
+                if (name.Equals("VirtualCompanyHQ.exe", StringComparison.OrdinalIgnoreCase))
+                    url = asset.GetProperty("browser_download_url").GetString();
+            }
+            if (url == null) { if (manual) MessageBox.Show("فيه نسخة جديدة بس ملف التحديث مش موجود في الإصدار."); return; }
+            var answer = MessageBox.Show(
+                $"فيه تحديث جديد v{latest} (نسختك v{AppVersion}).\nينزّل ويتثبّت دلوقتي؟ البرنامج هيقفل ويفتح تاني لوحده.",
+                "تحديث متاح", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            if (answer != DialogResult.Yes) return;
+
+            string tempExe = Path.Combine(Path.GetTempPath(), "VirtualCompanyHQ-update.exe");
+            using (var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+            {
+                resp.EnsureSuccessStatusCode();
+                await using var fs = File.Create(tempExe);
+                await resp.Content.CopyToAsync(fs);
+            }
+            string currentExe = Environment.ProcessPath ?? Application.ExecutablePath;
+            string bat = Path.Combine(Path.GetTempPath(), "virtual-company-update.bat");
+            File.WriteAllText(bat,
+                "@echo off\r\n" +
+                "timeout /t 2 /nobreak >nul\r\n" +
+                $"copy /y \"{tempExe}\" \"{currentExe}\" >nul\r\n" +
+                $"start \"\" \"{currentExe}\"\r\n" +
+                "del \"%~f0\"\r\n", Encoding.ASCII);
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{bat}\"") { CreateNoWindow = true, UseShellExecute = false });
+            Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            if (manual) MessageBox.Show("معرفتش أتحقق من التحديثات. اتأكد من النت وحاول تاني.\n" + ex.Message);
+        }
+    }
+
+    static bool IsNewer(string latest, string current)
+    {
+        static int[] Parts(string v) => v.Split('.').Select(x => int.TryParse(x, out int n) ? n : 0).ToArray();
+        var a = Parts(latest); var b = Parts(current);
+        for (int i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            int x = i < a.Length ? a[i] : 0, y = i < b.Length ? b[i] : 0;
+            if (x != y) return x > y;
+        }
+        return false;
+    }
+}
