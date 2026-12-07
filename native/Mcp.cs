@@ -77,7 +77,7 @@ public class McpClient : IDisposable
             ["capabilities"] = new JsonObject(),
             ["clientInfo"] = new JsonObject
             {
-                ["name"] = "VirtualCompanyHQ",
+                ["name"] = "Nexus",
                 ["version"] = MainForm.AppVersion
             }
         }, timeoutSeconds);
@@ -262,7 +262,7 @@ public static class McpServer
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
                         ["serverInfo"] = new JsonObject
                         {
-                            ["name"] = "virtual-company-hq",
+                            ["name"] = "nexus",
                             ["version"] = MainForm.AppVersion
                         }
                     },

@@ -7,7 +7,13 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>VirtualCompanyHQ</AssemblyName>
+    <Product>Nexus</Product>
+    <AssemblyTitle>Nexus — نيكسس</AssemblyTitle>
+    <Version>3.0.0</Version>
     <RootNamespace>VirtualCompany</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="assets\nexus-building.jpg" />
+  </ItemGroup>
 </Project>

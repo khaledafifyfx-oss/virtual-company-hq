@@ -68,6 +68,7 @@ public class AppData
     public int DailySpendLimit { get; set; } = 200;
     public string MorningReportTime { get; set; } = "09:00";
     public string MorningReportLastRun { get; set; } = "";
+    public bool SetupDone { get; set; } = false;
 }
 
 public static class Program
@@ -87,13 +88,17 @@ public static class Program
 
 public partial class MainForm : Form
 {
-    public const string AppVersion = "2.0.0";
+    public const string AppVersion = "3.0.0";
     const string GitHubRepo = "khaledafifyfx-oss/virtual-company-hq";
-    static readonly Color Navy = Color.FromArgb(22, 35, 58);
-    static readonly Color Navy2 = Color.FromArgb(31, 48, 77);
-    static readonly Color Green = Color.FromArgb(31, 122, 92);
-    static readonly Color Bg = Color.FromArgb(244, 246, 248);
-    static readonly Color Muted = Color.FromArgb(100, 112, 128);
+    // Nexus design system: charcoal frame, warm amber accent, bone text.
+    static readonly Color Navy = Color.FromArgb(23, 26, 33);
+    static readonly Color Navy2 = Color.FromArgb(34, 38, 47);
+    static readonly Color Green = Color.FromArgb(201, 122, 32);
+    static readonly Color Amber = Color.FromArgb(232, 163, 61);
+    static readonly Color Bg = Color.FromArgb(16, 18, 22);
+    static readonly Color Surface = Color.FromArgb(28, 32, 41);
+    static readonly Color Bone = Color.FromArgb(242, 238, 230);
+    static readonly Color Muted = Color.FromArgb(154, 163, 178);
 
     readonly string dataDir = Path.Combine(AppContext.BaseDirectory, "VirtualCompanyData");
     string DataFile => Path.Combine(dataDir, "data.json");
@@ -108,7 +113,7 @@ public partial class MainForm : Form
 
     public MainForm()
     {
-        Text = $"الشركة الافتراضية — Virtual Company HQ v{AppVersion}";
+        Text = $"نيكسس — Nexus v{AppVersion}";
         Width = 1280; Height = 800;
         MinimumSize = new Size(1024, 640);
         StartPosition = FormStartPosition.CenterScreen;
@@ -118,6 +123,7 @@ public partial class MainForm : Form
         FormClosing += (_, _) => mcpTestClient?.Dispose();
         BuildShell();
         ShowOfficeV2();
+        if (!data.SetupDone) Shown += (_, _) => ShowSetupWizard();
         StartRoutineTimer();
         _ = CheckForUpdatesAsync(manual: false);
     }
@@ -186,8 +192,8 @@ public partial class MainForm : Form
         var sidebar = sidebarPanel = new Panel { Dock = DockStyle.Right, Width = 240, BackColor = Navy };
         var logo = new Label
         {
-            Text = "الشركة الافتراضية\nVirtual Company HQ", Dock = DockStyle.Top, Height = 92,
-            ForeColor = Color.White, Font = new Font("Segoe UI", 15, FontStyle.Bold),
+            Text = "نيكسس\nNexus", Dock = DockStyle.Top, Height = 92,
+            ForeColor = Amber, Font = new Font("Segoe UI", 17, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleCenter, BackColor = Navy2
         };
         sidebar.Controls.Add(NavButton("الإعدادات والربط", ShowSettings));
@@ -200,19 +206,101 @@ public partial class MainForm : Form
         sidebar.Controls.Add(NavButton("المبنى — الشركة", ShowOfficeV2));
         sidebar.Controls.Add(logo);
 
-        var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Color.White };
+        var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Navy };
         titleLabel = new Label
         {
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight,
-            Font = new Font("Segoe UI", 16, FontStyle.Bold), ForeColor = Navy,
+            Font = new Font("Segoe UI", 16, FontStyle.Bold), ForeColor = Bone,
             Padding = new Padding(0, 0, 24, 0)
         };
         header.Controls.Add(titleLabel);
 
         content = new Panel { Dock = DockStyle.Fill, BackColor = Bg, Padding = new Padding(20), AutoScroll = true };
+        content.ControlAdded += (_, e) => ThemeTree(e.Control);
         Controls.Add(content);
         Controls.Add(header);
         Controls.Add(sidebar);
+    }
+
+
+    static void ThemeTree(Control c)
+    {
+        if (c is TextBox or ListBox or ComboBox)
+        {
+            c.BackColor = Color.FromArgb(35, 40, 51);
+            c.ForeColor = Bone;
+        }
+        if (c is CheckBox cb) cb.ForeColor = Bone;
+        c.ControlAdded += (_, e) => ThemeTree(e.Control);
+        foreach (Control child in c.Controls) ThemeTree(child);
+    }
+
+    void ShowSetupWizard()
+    {
+        using var form = new Form
+        {
+            Text = "نيكسس — إعداد أول مرة", Width = 620, Height = 640,
+            StartPosition = FormStartPosition.CenterParent, BackColor = Bg,
+            Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes,
+            ForeColor = Bone, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false
+        };
+        var title = Lbl("أهلًا بيك في نيكسس — Nexus", 16, true, Amber); title.SetBounds(20, 16, 560, 36);
+        var sub = Lbl("إعداد سريع أول مرة: اسم شركتك، مزوّد الذكاء، والإدارات اللي هتشتغل.", 10, false, Muted);
+        sub.SetBounds(20, 54, 560, 28);
+
+        var compLbl = Lbl("اسم الشركة", 11, true); compLbl.SetBounds(420, 96, 160, 30);
+        var comp = new TextBox { Text = data.CompanyName, Font = new Font("Segoe UI", 11) };
+        comp.SetBounds(20, 96, 390, 34);
+
+        string? codex = FindInPath("codex"), claude = FindInPath("claude");
+        var detect = Lbl(
+            $"اكتشاف على جهازك: Codex CLI {(codex != null ? "✔ موجود" : "✖ مش موجود")} · Claude Code CLI {(claude != null ? "✔ موجود" : "✖ مش موجود")}",
+            10, true, Amber);
+        detect.SetBounds(20, 142, 560, 30);
+
+        var provLbl = Lbl("مزوّد الذكاء", 11, true); provLbl.SetBounds(420, 182, 160, 30);
+        var prov = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
+        prov.SetBounds(20, 182, 390, 34);
+        prov.Items.AddRange(new object[] { "Groq", "Gemini", "OpenAI", "Claude API", "Codex CLI", "Claude Code CLI" });
+        prov.SelectedItem = prov.Items.Contains(data.AiProvider) ? data.AiProvider
+            : codex != null ? "Codex CLI" : claude != null ? "Claude Code CLI" : "Groq";
+
+        var keyLbl = Lbl("مفتاح API (لو المزوّد محتاجه)", 11, true); keyLbl.SetBounds(360, 228, 220, 30);
+        var key = new TextBox { Font = new Font("Segoe UI", 11), UseSystemPasswordChar = true, PlaceholderText = "يتحفظ مشفّر على جهازك بس" };
+        key.SetBounds(20, 228, 330, 34);
+
+        var deptLbl = Lbl("الإدارات اللي هتشتغل", 11, true); deptLbl.SetBounds(20, 276, 560, 30);
+        var checks = new List<CheckBox>();
+        int y = 310;
+        foreach (var d in data.Departments)
+        {
+            var cb = new CheckBox { Text = $"{d.Name} — {d.Agent}", Checked = true, RightToLeft = RightToLeft.Yes, Font = new Font("Segoe UI", 11), ForeColor = Bone };
+            cb.SetBounds(300, y, 280, 28);
+            checks.Add(cb); form.Controls.Add(cb);
+            y += 30;
+            if (y > 540) break;
+        }
+        var finish = Btn("ابدأ الشغل في نيكسس"); finish.Width = 220; finish.Location = new Point(360, 556);
+        finish.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(comp.Text)) data.CompanyName = comp.Text.Trim();
+            data.AiProvider = prov.Text;
+            if (!string.IsNullOrWhiteSpace(key.Text)) SaveProviderKey(prov.Text, key.Text.Trim());
+            var keep = checks.Where(c => c.Checked).Select(c => c.Text.Split(" — ")[0]).ToHashSet();
+            if (keep.Count > 0 && keep.Count < data.Departments.Count)
+                data.Departments = data.Departments.Where(d => keep.Contains(d.Name)).ToList();
+            data.SetupDone = true;
+            SaveData();
+            LogActivity("الإدارة العامة", "اكتمل إعداد نيكسس أول مرة");
+            form.Close();
+            ShowOfficeV2();
+        };
+        var skip = Btn("تخطي دلوقتي", Navy2); skip.Width = 150; skip.Location = new Point(190, 556);
+        skip.Click += (_, _) => { data.SetupDone = true; SaveData(); form.Close(); };
+        form.Controls.AddRange(new Control[] { title, sub, compLbl, comp, detect, provLbl, prov, keyLbl, key, deptLbl, finish, skip });
+        ThemeTree(form);
+        form.ShowDialog(this);
     }
 
     void SetView(string title)
@@ -225,7 +313,7 @@ public partial class MainForm : Form
     {
         Text = text, AutoSize = false, TextAlign = ContentAlignment.MiddleRight,
         Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
-        ForeColor = color ?? Navy
+        ForeColor = color ?? Bone
     };
 
     Button Btn(string text, Color? bg = null)
@@ -248,13 +336,13 @@ public partial class MainForm : Form
         {
             int open = data.Tasks.Count(t => t.Department == d.Name && (t.Status == "جاي" || t.Status == "شغال" || t.Status == "مستني موافقتك"));
             int waiting = data.Approvals.Count(a => a.Department == d.Name && a.Status == "منتظرة موافقة");
-            var card = new Panel { Width = 330, Height = 196, BackColor = Color.White, Margin = new Padding(10), BorderStyle = BorderStyle.FixedSingle };
+            var card = new Panel { Width = 330, Height = 196, BackColor = Surface, Margin = new Padding(10), BorderStyle = BorderStyle.FixedSingle };
             var head = new Panel { Dock = DockStyle.Top, Height = 44, BackColor = Navy };
             head.Controls.Add(new Label { Text = d.Name, Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 12, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 0, 14, 0) });
             var body = new Label
             {
                 Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopRight, Padding = new Padding(14),
-                Font = new Font("Segoe UI", 10), ForeColor = Navy,
+                Font = new Font("Segoe UI", 10), ForeColor = Bone,
                 Text = $"{d.Agent}\n{d.Role}\n\nالحالة: {d.Status}   |   مهام مفتوحة: {open}   |   موافقات منتظرة: {waiting}\nالمؤشر: {d.Kpi}"
             };
             card.Controls.Add(body);
@@ -288,7 +376,7 @@ public partial class MainForm : Form
         grid.Columns.Add("Priority", "الأولوية"); grid.Columns.Add("Status", "الحالة"); grid.Columns.Add("Created", "اتعملت");
         foreach (var t in data.Tasks) grid.Rows.Add(t.Title, t.Department, t.Priority, t.Status, t.Created);
 
-        var bar = new Panel { Dock = DockStyle.Bottom, Height = 112, BackColor = Color.White, Padding = new Padding(12) };
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 112, BackColor = Surface, Padding = new Padding(12) };
         var txt = new TextBox { Width = 420, Height = 36, Font = new Font("Segoe UI", 11), PlaceholderText = "اكتب مهمة جديدة...", RightToLeft = RightToLeft.Yes };
         var dept = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
         dept.Items.AddRange(data.Departments.Select(d => d.Name).Cast<object>().ToArray());
@@ -322,7 +410,7 @@ public partial class MainForm : Form
         grid.Columns.Add("Details", "التفاصيل"); grid.Columns.Add("Status", "الحالة"); grid.Columns.Add("Created", "اتعمل");
         foreach (var a in data.Approvals) grid.Rows.Add(a.Title, a.Department, a.Details, a.Status, a.Created);
 
-        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.White, Padding = new Padding(12) };
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Surface, Padding = new Padding(12) };
         var ok = Btn("موافقة"); ok.Width = 140;
         var no = Btn("رفض", Color.FromArgb(178, 44, 44)); no.Width = 140;
         ok.Click += (_, _) => Decide(grid, "تمت الموافقة");
@@ -380,9 +468,9 @@ public partial class MainForm : Form
         var box = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-            Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes, Text = BuildReport(), BackColor = Color.White
+            Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes, Text = BuildReport(), BackColor = Surface
         };
-        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.White, Padding = new Padding(12) };
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Surface, Padding = new Padding(12) };
         var copy = Btn("نسخ التقرير"); copy.Width = 150;
         copy.Click += (_, _) => { Clipboard.SetText(box.Text); MessageBox.Show("اتنسخ التقرير."); };
         var save = Btn("حفظ كملف نصي", Navy); save.Width = 170;
@@ -406,7 +494,7 @@ public partial class MainForm : Form
         var box = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical,
-            Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes, BackColor = Color.White
+            Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes, BackColor = Surface
         };
         list.SelectedIndexChanged += (_, _) =>
         {
@@ -414,7 +502,7 @@ public partial class MainForm : Form
         };
         if (list.Items.Count > 0) list.SelectedIndex = 0;
 
-        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Color.White, Padding = new Padding(12) };
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = 64, BackColor = Surface, Padding = new Padding(12) };
         var saveBtn = Btn("حفظ التعليمات"); saveBtn.Width = 160;
         saveBtn.Click += (_, _) =>
         {
@@ -480,7 +568,7 @@ public partial class MainForm : Form
     void ShowAgentChat()
     {
         SetView("تشغيل وكيل AI — محرك الوكلاء (MVP-1)");
-        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(20), AutoScroll = true };
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(20), AutoScroll = true };
 
         var deptLbl = Lbl("الإدارة / الوكيل", 11, true); deptLbl.SetBounds(700, 8, 240, 30);
         var dept = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
@@ -533,7 +621,7 @@ public partial class MainForm : Form
         var output = new TextBox
         {
             Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, RightToLeft = RightToLeft.Yes,
-            Font = new Font("Segoe UI", 11), BackColor = Color.White,
+            Font = new Font("Segoe UI", 11), BackColor = Surface,
             Text = "اختار الإدارة واكتب المهمة واضغط «تشغيل الوكيل». الوكيل بيشتغل بتعليمات إدارته، وأي صرف أو إرسال لعميل أو نشر لسه محتاج موافقتك من صفحة الموافقات."
         };
         output.SetBounds(20, 364, 920, 190);
@@ -542,7 +630,7 @@ public partial class MainForm : Form
         {
             Text = "تفعيل أدوات MCP للوكيل (Groq/OpenAI)",
             Checked = data.McpToolsEnabled, RightToLeft = RightToLeft.Yes,
-            Font = new Font("Segoe UI", 11), ForeColor = Navy
+            Font = new Font("Segoe UI", 11), ForeColor = Bone
         };
         mcpCheck.SetBounds(20, 288, 340, 30);
         var send = Btn("تشغيل الوكيل"); send.Width = 170; send.Location = new Point(770, 284);
@@ -747,7 +835,7 @@ public partial class MainForm : Form
     void ShowMcp()
     {
         SetView("MCP — سيرفرات أدوات للوكلاء + سيرفر الشركة");
-        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(20), AutoScroll = true };
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(20), AutoScroll = true };
 
         var listLbl = Lbl("سيرفرات MCP المحفوظة", 11, true); listLbl.SetBounds(700, 8, 240, 30);
         var list = new ListBox { Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes };
@@ -771,7 +859,7 @@ public partial class MainForm : Form
         var enabled = new CheckBox
         {
             Text = "مفعّل للوكلاء", Checked = true, RightToLeft = RightToLeft.Yes,
-            Font = new Font("Segoe UI", 11), ForeColor = Navy
+            Font = new Font("Segoe UI", 11), ForeColor = Bone
         };
         enabled.SetBounds(480, 140, 140, 30);
 
@@ -905,7 +993,7 @@ public partial class MainForm : Form
     void ShowSettings()
     {
         SetView("الإعدادات والربط بأنظمة الشركة الحقيقية");
-        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(24), AutoScroll = true };
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(24), AutoScroll = true };
         int y = 10;
         TextBox Field(string label, string value)
         {
@@ -944,7 +1032,7 @@ public partial class MainForm : Form
         try
         {
             using var http = new HttpClient();
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("VirtualCompanyHQ");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Nexus");
             http.Timeout = TimeSpan.FromSeconds(20);
             string json = await http.GetStringAsync($"https://api.github.com/repos/{GitHubRepo}/releases/latest");
             using var doc = JsonDocument.Parse(json);

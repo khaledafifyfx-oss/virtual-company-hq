@@ -39,8 +39,8 @@ public partial class MainForm
 
     void ShowOfficeV2()
     {
-        SetView("الشركة الافتراضية — المبنى");
-        var root = new Panel { Dock = DockStyle.Fill, BackColor = data.NightMode ? Color.FromArgb(16, 20, 30) : Bg };
+        SetView("نيكسس — مبنى الشركة");
+        var root = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
 
         // header capsules
         var bar = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Color.Transparent, Padding = new Padding(8) };
@@ -48,7 +48,7 @@ public partial class MainForm
         {
             Dock = DockStyle.Right, Width = 620, TextAlign = ContentAlignment.MiddleRight,
             Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
-            ForeColor = data.NightMode ? Color.White : Navy
+            ForeColor = Bone
         };
         var toggleCompany = Capsule(data.CompanyRunning ? "■ الشركة شغالة — وقّف" : "▶ الشركة واقفة — شغّل",
             data.CompanyRunning ? Color.FromArgb(31, 122, 92) : Color.FromArgb(178, 44, 44));
@@ -84,27 +84,27 @@ public partial class MainForm
 
         // activity strip
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 118, BackColor = Color.Transparent, Padding = new Padding(8) };
-        var actTitle = Lbl("آخر حركة في الشركة", 11, true, data.NightMode ? Color.White : Navy);
+        var actTitle = Lbl("آخر حركة في الشركة", 11, true, Bone);
         actTitle.Dock = DockStyle.Top; actTitle.Height = 26;
         activityList = new ListBox
         {
             Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10), RightToLeft = RightToLeft.Yes,
-            BackColor = data.NightMode ? Color.FromArgb(24, 30, 44) : Color.White,
-            ForeColor = data.NightMode ? Color.White : Navy, BorderStyle = BorderStyle.FixedSingle
+            BackColor = Surface,
+            ForeColor = Bone, BorderStyle = BorderStyle.FixedSingle
         };
         var hint = Lbl("اسحب بالماوس للتحريك · عجلة الماوس للزووم · دوس على أي موظف أو غرفة تشوف شغله", 9, false,
-            data.NightMode ? Color.FromArgb(170, 180, 195) : Muted);
+            Muted);
         hint.Dock = DockStyle.Bottom; hint.Height = 22;
         bottom.Controls.AddRange(new Control[] { activityList, actTitle, hint });
 
         // agent side panel (hidden until a room/agent is clicked)
         agentPanel = new Panel
         {
-            Dock = DockStyle.Left, Width = 0, BackColor = Color.White,
+            Dock = DockStyle.Left, Width = 0, BackColor = Surface,
             Padding = new Padding(14), AutoScroll = true
         };
 
-        building = new BuildingView { Dock = DockStyle.Fill };
+        building = new BuildingView { Dock = DockStyle.Fill, Night = data.NightMode };
         building.RefreshRooms(data);
         building.RoomClicked += room =>
         {
@@ -168,7 +168,7 @@ public partial class MainForm
         var chatOut = new TextBox
         {
             Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, RightToLeft = RightToLeft.Yes,
-            Font = new Font("Segoe UI", 10), BackColor = Color.White,
+            Font = new Font("Segoe UI", 10), BackColor = Surface,
             Text = "اكتب للوكيل تحت، أو نفّذ مهمته الجاية من الزر."
         };
         chatOut.SetBounds(14, 426, 322, 130);
@@ -239,7 +239,7 @@ public partial class MainForm
         using var form = new Form
         {
             Text = "وظّف موظف جديد", Width = 460, Height = 420,
-            StartPosition = FormStartPosition.CenterParent, BackColor = Color.White,
+            StartPosition = FormStartPosition.CenterParent, BackColor = Surface,
             Font = new Font("Segoe UI", 11), RightToLeft = RightToLeft.Yes
         };
         var nameLbl = Lbl("اسم الإدارة الجديدة", 11, true); nameLbl.SetBounds(240, 16, 190, 28);
@@ -281,7 +281,7 @@ public partial class MainForm
         SetView("المهام والروتينات — كانبان التنفيذ");
         var root = new Panel { Dock = DockStyle.Fill, BackColor = Bg };
 
-        var addBar = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Color.White, Padding = new Padding(10) };
+        var addBar = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Surface, Padding = new Padding(10) };
         var txt = new TextBox { Width = 430, Font = new Font("Segoe UI", 11), PlaceholderText = "مهمة جديدة...", RightToLeft = RightToLeft.Yes };
         txt.Location = new Point(520, 10);
         var dept = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 11) };
@@ -307,7 +307,7 @@ public partial class MainForm
         {
             string status = columns[c];
             var colTasks = data.Tasks.Where(t => t.Status == status).ToList();
-            var colPanel = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = new Padding(5), Padding = new Padding(8) };
+            var colPanel = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Margin = new Padding(5), Padding = new Padding(8) };
             var head = Lbl($"{status} ({colTasks.Count})", 12, true, colColors[c]);
             head.Dock = DockStyle.Top; head.Height = 30;
             var list = new ListBox
@@ -332,7 +332,7 @@ public partial class MainForm
             columnLists.Add((list, colTasks));
         }
 
-        var actions = new Panel { Dock = DockStyle.Bottom, Height = 58, BackColor = Color.White, Padding = new Padding(10) };
+        var actions = new Panel { Dock = DockStyle.Bottom, Height = 58, BackColor = Surface, Padding = new Padding(10) };
         WorkTask? Selected()
         {
             foreach (var (list, tasks) in columnLists)
@@ -364,7 +364,7 @@ public partial class MainForm
         actions.Controls.AddRange(new Control[] { execBtn, doneBtn, delBtn });
 
         // routines strip
-        var routines = new Panel { Dock = DockStyle.Bottom, Height = 150, BackColor = Color.White, Padding = new Padding(10) };
+        var routines = new Panel { Dock = DockStyle.Bottom, Height = 150, BackColor = Surface, Padding = new Padding(10) };
         var rTitle = Lbl("الروتينات المجدولة (بتتنفذ والتطبيق مفتوح)", 11, true);
         rTitle.SetBounds(560, 6, 400, 26);
         var morningLbl = Lbl("وقت التقرير الصباحي اليومي", 10, true); morningLbl.SetBounds(760, 38, 200, 26);

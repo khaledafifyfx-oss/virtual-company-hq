@@ -2,3 +2,5 @@
 **/obj/
 VirtualCompanyData/
 *.pdb
+installer/payload.exe
+design/*.json
